@@ -227,6 +227,12 @@ class ControlAutonomy:
         if callable(estimator_channels):
             channels.update(estimator_channels())
 
+        # Güdüm de kendi kanallarını sunabilir (görev fazı, çapraz yol
+        # hatası, tespit durumu). Aynı gerekçe: karar verileni kaydetmek.
+        guidance_channels = getattr(self.guidance, "channels", None)
+        if callable(guidance_channels):
+            channels.update(guidance_channels())
+
         if self.curve is None:
             command = np.asarray(command, dtype=float)
         else:

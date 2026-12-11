@@ -1,0 +1,36 @@
+# TEKNOFEST 2027 İnsansız Su Altı Sistemleri — saha geometrisi.
+#
+# UYARI: Şartname saha ölçülerini sonradan açıklayacak. Aşağıdaki
+# sayıların çoğu `TBD` ile işaretlidir ve **tahmindir**. Rapor bu
+# işaretleri basar (`FieldGeometry.unknown_values`), böylece hangi
+# sonucun hangi tahmine dayandığı görünür kalır. Ölçüler açıklandığında
+# yalnızca bu dosya değişir.
+name: teknofest_2027
+
+start: {x: 0.0, y: 0.0}
+arrival: {x: 0.0, y: 0.0}
+bottom_depth: 20.0
+
+bounds: {x_min: -20.0, x_max: 120.0, y_min: -60.0, y_max: 60.0}
+
+squares:
+  - name: kare1
+    x: 40.0
+    y: -15.0
+    size: 10.0
+    heading_deg: 0.0
+    hysteresis: 0.25
+    source: "TBD — şartname"
+  - name: kare2
+    x: 80.0
+    y: 15.0
+    size: 10.0
+    heading_deg: 0.0
+    hysteresis: 0.25
+    source: "TBD — şartname"
+
+sources:
+  start: "TBD — şartname (kalkış platformu)"
+  arrival: "TBD — şartname (varış yüzeyi)"
+  bottom_depth: "TBD — şartname madde 4.2.1 (zemin derinliği)"
+  bounds: "TBD — şartname (saha sınırları)"

@@ -31,6 +31,7 @@ import numpy as np
 from uwsim.core.frames import cross3, quat_derivative, quat_normalize, rotation_matrix
 from uwsim.core.integrator import DEFAULT_DT, rk4_step
 from uwsim.core.state import STATE_SIZE, State
+from uwsim.environment.current import current_at
 from uwsim.physics.damping import damping_force
 from uwsim.physics.hydrostatics import hydrostatic_wrench
 from uwsim.physics.rigid_body import check_symmetric, coriolis_force
@@ -136,7 +137,8 @@ class Damping:
     name: str = "damping"
 
     def wrench(self, t: float, state: State, vehicle, env) -> np.ndarray:
-        nu_r = relative_velocity(state.nu, state.q, env.current_n, r_mat=state.rotation)
+        current = current_at(env, t, state.depth)
+        nu_r = relative_velocity(state.nu, state.q, current, r_mat=state.rotation)
         return -damping_force(vehicle.d_lin, vehicle.d_quad, nu_r)
 
 
@@ -166,7 +168,8 @@ class AddedMassCoriolis:
     name: str = "coriolis_added"
 
     def wrench(self, t: float, state: State, vehicle, env) -> np.ndarray:
-        nu_r = relative_velocity(state.nu, state.q, env.current_n, r_mat=state.rotation)
+        current = current_at(env, t, state.depth)
+        nu_r = relative_velocity(state.nu, state.q, current, r_mat=state.rotation)
         return -coriolis_force(vehicle.m_a, nu_r)
 
 
@@ -184,9 +187,10 @@ class CurrentAcceleration:
     name: str = "current_accel"
 
     def wrench(self, t: float, state: State, vehicle, env) -> np.ndarray:
-        if not env.current_n.any():
+        current = current_at(env, t, state.depth)
+        if not np.asarray(current).any():
             return np.zeros(6)
-        v_c_b = state.rotation.T @ env.current_n
+        v_c_b = state.rotation.T @ current
         a_c = np.zeros(6)
         a_c[0:3] = cross3(state.omega_b, v_c_b)
         return -(vehicle.m_a @ a_c)

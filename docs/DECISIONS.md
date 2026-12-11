@@ -611,3 +611,329 @@ tek satırla kayıt altına alınır. En yeni kayıt en altta.
 120. **Altimetre eğik mesafe ölçer; dikeye çevirmek kestirimcinin
     işidir.** `h = r·cos(tilt)` yönelim bilgisi gerektirir, o yüzden
     sensör bunu yapamaz (karar 84'ün tamamlayıcısı).
+
+## M9 — hata durumlu Kalman filtresi (ESKF)
+
+121. **Yönelim hatası yerel (gövde) çerçevede tutulur**, global değil.
+     Solà'nın formülasyonu: `q = q̂ ⊗ δq(δθ)`, yani düzeltme sağdan
+     çarpılır. Yerel seçim jiro gürültüsünü doğrudan `δθ` satırlarına
+     yazmayı mümkün kılar (gürültü gövdede ölçülür) ve `F`'in yönelim
+     bloğu `exp(−ω dt)` olur. Global seçimde aynı gürültü her adımda
+     dönüştürülmek zorundaydı.
+
+122. **Durum 15 boyutlu**: konum, yönelim hatası, hız, jiro bias'ı, ivme
+     bias'ı. Ölçek faktörü ve eksen hizasızlığı dahil edilmedi; M6b'de
+     sensör modeline konmuş olsalar da filtrede 24 duruma çıkmak
+     gözlemlenebilirliği zayıflatır ve 60 saniyelik koşularda ayrışmaz.
+     Modellenmemiş kalan kısım süreç gürültüsüne gider; T29 bunun
+     dürüstlüğünü sınar.
+
+123. **Kovaryans güncellemesi Joseph biçiminde**: `(I−KH)P(I−KH)ᵀ + KRKᵀ`.
+     Kısa biçim (`P − KHP`) aritmetik olarak eşdeğerdir ama simetriyi ve
+     pozitif tanımlılığı korumaz; 180 saniyelik koşuda binlerce
+     güncelleme var.
+
+124. **NIS kapısı her güncellemede açık** ve reddedilen ölçüm sayılır.
+     Sessizce kabul etmek bir aykırı değerin filtreyi dağıtmasına yol
+     açar; sessizce reddetmek ise sensörün bozulduğunu saklar. İkisi de
+     kabul edilemez, o yüzden kapı var **ve** rapor var.
+
+125. **Derinlik, DVL, manyetometre ve GNSS ayrı güncellemelerdir**,
+     birleşik bir ölçüm vektörü değil. Her biri kendi hızında gelir
+     (20/10/20/1 Hz) ve biri geçersizken diğerleri çalışmak zorunda.
+     Ayrı güncelleme ayrıca her kanalın NIS'ini bağımsız raporlamayı
+     mümkün kılıyor -- T29'un tanı gücü buradan geliyor.
+
+126. **DVL güncellemesi yönelimi de düzeltir.** Ölçüm gövde çerçevesinde
+     hız olduğu için `H_δθ = [R̂ᵀ v_n]×` sıfır değildir: NED hızı ile
+     gövde hızı arasındaki tutarsızlık yönelim hatasını gösterir. Bunu
+     ihmal etmek (yalnızca `H_δv = R̂ᵀ`) hızlı bir yaklaşımdır ama
+     yönelim bilgisinin yarısını atar.
+
+127. **Manyetometre ölçümü 2 serbestlik derecelidir, 3 değil.** Normalize
+     edilmiş bir yön vektörü birim küre üzerindedir; `H = [m̂]×`
+     matrisinin sıfır uzayı tam olarak `m̂`dir (alan ekseni etrafındaki
+     dönüş manyetometreden görünmez). Üç bileşeni olduğu gibi vermek
+     NIS ortalamasını 2.02'ye düşürüyordu (dof 3 beklenirken) ve filtre
+     haksız yere "karamsar" damgası alıyordu. Artık ölçüm `tangent_basis`
+     ile teğet düzleme yansıtılıyor: NIS 1.95, band [1.89, 2.12],
+     **tutarlı**.
+
+128. **σ/|m| < 1e-5 olan manyetometre beyanı reddedilir.** Alan vektörü
+     "tutarlı herhangi bir birimde" kabul edildiği için (nT ya da T)
+     σ'yı yanlış birimde vermek kolaydır ve sessizce felakete yol açar:
+     nT cinsinden bir alana (47000) tesla cinsinden σ (5e-7) verdiğimde
+     oran 1e-11 oldu, güncelleme katı bir kısıta dönüştü, kovaryansın
+     yönelim bloğu sayısal olarak rank kaybetti (korelasyon matrisinin
+     en küçük özdeğeri 2.7e-13, koşul sayısı 2e13) ve NEES 6.4e8'e
+     çıktı. **Filtrenin kendisi doğruydu**; NEES de işini yaptı, aşırı
+     güvenen bir beyanı yakaladı. Hata konfigürasyondaydı. Bu kadar
+     sessiz bir tuzak açık bırakılmaz: `update_magnetometer` artık
+     durup birim hatası olduğunu söylüyor.
+
+129. **NEES, kovaryansın köşegeniyle ölçeklenerek (korelasyon biçiminde)
+     hesaplanır.** `P`nin birim aralığı çok geniş: yatay konumda metre
+     (σ 0.5), pitch hatasında 1e-4 rad mertebesi. Doğrudan `P⁻¹` almak
+     çift duyarlıkta anlam kaybeder. Ölçekten arındırıp Cholesky ile
+     çözmek aynı değeri verir ama koşul sayısını binlerce kat
+     düşürür.
+
+130. **NEES Monte Carlo protokolü: `x̂₀ ~ N(x₀, P₀)`.** Filtreyi gerçek
+     durumda başlatmak NEES'i anlamsız kılar: başlangıç hatası sıfırken
+     kovaryans σ_p = 0.5 m iddia eder ve filtre haksız yere "karamsar"
+     görünür. Ölçüm: gerçek durumdan başlatınca NEES 11.1, band
+     [13.5, 16.6] -> karamsar; `P₀`dan örnekleyince 14.4 -> **tutarlı**.
+     Filtre ikisinde de aynıydı; yanlış olan testti.
+
+131. **Her koşudan tek NEES örneği alınır** (son an), tek koşudan yüz
+     örnek değil. Ardışık NEES örnekleri bağımsız değildir; bağımsız
+     saymak χ² bandını haksız biçimde daraltır ve tutarsız bir filtreyi
+     tutarlı gösterir. Karar 53'ün aynı mantığı.
+
+132. **T29 her iki yönde de duyarlı olmak zorunda.** Beyan 10 kat
+     küçültülünce NEES 146.1 (iyimser), 10 kat büyütülünce 7.5
+     (karamsar), doğru beyanla 15.5 (band [11.4, 19.0]). Yalnızca
+     "tutarlı" iddiasını sınayan bir test, hiçbir şeyi sınamayan bir
+     testten ayrılamaz.
+
+133. **Yaw jiro bias'ı manyetometreye bağlıdır, manevraya değil.**
+     Şartname "manevrada yakınsar, hareketsizken yakınsamaz" diyordu;
+     ölçüm daha ince: σ_bg,z / σ₀ hareketsiz+mag 0.052, manevralı+mag
+     0.052, hareketsiz+mag yok **0.958**, manevralı+mag yok **0.639**.
+     Roll/pitch bias'ı her durumda yakınsıyor (yerçekimi kaçağı
+     ivmeölçer -> hız -> DVL zinciriyle görünür); yaw bias'ı kerteriz
+     gözlenmeden ayrışmıyor, manevra tek başına kısmi bilgi veriyor.
+     Test ölçüleni iddia ediyor, şartnamenin ifadesini değil.
+
+134. **DVL'in değeri sürüklenmeyle ölçülür, mutlak RMSE ile değil.**
+     Başlangıç durumu `P₀`dan örneklendiği için filtre 0.5 m
+     mertebesinde sabit bir yatay kaymayla başlar ve GNSS olmadığı için
+     o kaymayı asla düzeltemez: yatay konum dalgınken gözlemlenemez.
+     İlk yazımda eşik mutlak RMSE'ye konmuştu ve test 0.548 m ölçüp
+     düştü; kod haklıydı, o 0.5 m başlangıç kaymasının kendisiydi.
+     Ölçüm (180 s, 0.6 m/s): DVL açık sürüklenme < 1 m, σ 0.5 -> 0.73 m;
+     DVL kapalı sürüklenme > 100 m, σ 554 m.
+
+135. **Filtrenin σ'sı gerçek hatayla aynı mertebede olmalı; "σ > hata"
+     denemez.** Tek koşuda hatanın 1σ'yı aşması %32 olasılıkla
+     beklenir ve DVL kapalı koşuda tam bu oldu (σ 256.7 m, hata
+     276.7 m). Mertebe iddiası doğru olandır. Asıl mesele hatanın
+     büyümesi değil, filtrenin bunu **bilmesi**: hatayı büyütüp
+     belirsizliği küçük tutan filtre tehlikeli olandır.
+
+136. **Dikey eksen yataydan bağımsız kaybolur.** DVL kilidi yokken
+     yatay konum çöküyor ama derinlik σ'sı 0.05 m'nin altında kalıyor
+     (basınç sensörü dikeyi bağımsız gözler). Bu ayrım görev tasarımı
+     için belirleyici: DVL yoksa bile Oto İrtifa ve Oto Derinlik
+     güvenilir, yalnızca konum tutma güvenilmez.
+
+137. **M9b kod değişikliği gerektirmedi.** `EskfEstimator`,
+     `DirectEstimator` ile aynı arayüzü sunduğu için `ControlAutonomy`
+     ikisini de bilmeden kullanıyor; T32 bunu testle sabitliyor.
+     Kestirim altında bozulma ölçüldü ve küçük: derinlik kalıcı hatası
+     0.14 mm -> 1.1 mm, aşım 2.4 -> 2.5 cm, kerteriz hatası 0.0000° ->
+     0.0403°, irtifa kalıcı hatası 0.6 -> 1.1 mm. Sürüklenme açısı
+     kapalı formla uyuşmaya devam ediyor (20.55° vs 20.54°), yani hem
+     kontrol hem kestirim bozulmamış.
+
+## M10 — güdüm, görev durum makinesi, saha, tespit vekili
+
+138. **Görev bir güdüm nesnesidir, yeni bir otonomi değil.**
+     `MissionGuidance`, `ControlAutonomy`'nin beklediği
+     `step(t, estimate) -> ControlReference` arayüzünü sunuyor; kontrol
+     ve dağıtım katmanı görevin varlığını bilmeden çalışmaya devam
+     ediyor. `FixedReference` ile arasındaki fark çağıran için görünmez.
+     Yeni bir otonomi sınıfı yazmak kontrol katmanını görevden haberdar
+     etmek demekti.
+
+139. **Bakış-mesafeli (lookahead) LOS yasası**, çevreleme (enclosure)
+     yasası değil: `χ_d = π_p + atan(−e/Δ)`. Çevreleme yasası bakış
+     mesafesinden küçük çapraz yol hatası gerektirir ve hata büyüdüğünde
+     **tanımsız** kalır. Bakış-mesafeli biçim her hatada tanımlı ve
+     büyük hatada komut en çok 90° sapar -- araç yola dik gider,
+     yoldan uzaklaşmaz. Oransal bir yasa 90°'yi aşabilirdi.
+
+140. **Sürüklenme açısı telafisi kestirimden okunur:** `ψ_d = χ_d − β`,
+     `β = atan2(v, u)`. Yer üstü yolun yola oturması için kerteriz yol
+     açısından sapmak zorundadır ve bu M3'ün akıntı modelinden
+     kendiliğinden çıkar (karar 115'in güdüm karşılığı). Çok küçük ileri
+     hızda (< 0.15 m/s) telafi uygulanmıyor: `atan2` orada gürültüye
+     aşırı duyarlı.
+
+141. **Ayak bitişi iki ölçütlüdür**: yakalama yarıçapına girmek **ya da**
+     ayağı geçmiş olmak. Yalnızca yarıçap olsaydı akıntıda veya dar
+     dönüşte nokta ıskalanır ve araç sonsuza kadar geri dönmeye
+     çalışırdı.
+
+142. **Yatay konum bilinmiyorsa yol takibi yapılmaz**, son kerteriz
+     korunur. DVL kilidi yokken `p_xy is None` gelir; sessizce (0, 0)
+     varsaymak aracı saha dışına götürür (karar 134'ün görev
+     karşılığı).
+
+143. **Dubins yolu uygulandı ama bu araçta kısıt neredeyse etkisiz.**
+     `yaw_rate_limit = 0.8 rad/s` ve 0.6 m/s seyir hızıyla en küçük
+     dönüş yarıçapı `R = u/r = 0.75 m`; 10 m'lik bir 90° dönüşte Dubins
+     fazlalığı %15'in altında. Yine de uygulandı çünkü daha hızlı bir
+     konfigürasyonda ya da dönüş sınırı düşürülürse kısıt etkinleşir --
+     ama bugünkü araç için düz parçalar yeterli ve bu **belgelenmek
+     zorunda**, yoksa Dubins'in bir şey kazandırdığı sanılır.
+
+144. **Dubins kapalı formlarında LSL ve RSR işaretleri terstı.** Hata
+     yalnızca **uç nokta denetimiyle** görünür oldu: örneklenen yol
+     hedef x = −22.27 iken x = +6.12'de bitiyordu. "Yol düz çizgiden
+     uzun" denetimi yanlış formüllerde de geçiyordu. Ders: bir yol
+     üreticisini uzunlukla değil, vardığı yerle sınamak gerekir.
+
+145. **Kare içi kararı Chebyshev (sonsuz norm) metriğiyle verilir.**
+     Öklit uzaklığı köşelerde yanlış karar verir: 10 m kenarlı karede
+     köşe merkezden 7.07 m uzaktır ama içeridedir.
+
+146. **Sınır kararı histerezislidir**: girmek için `−h`, çıkmak için
+     `+h`. Ölçüm: σ = 0.1 m gürültüyle sınırda 2000 örnekte histerezissiz
+     karar 500'den fazla kez değişiyor, h = 0.25 m ile %5'inin altına
+     düşüyor. Histerezis titremeyi **bitirmez**, 2.5σ'ya iter; sıfır
+     beklemek yanlıştı ve test o iddiayla düştü.
+
+147. **Yarım kenardan büyük histerezis reddedilir**: kareye girmek
+     imkânsız olurdu ve bu sessizce bir zaman aşımı olarak görünürdü.
+
+148. **Arama deseni biçme (lawnmower), yörünge değil.** İlk tasarım
+     kare merkezi çevresinde dönen bir çokgendi ve işe yaramadı:
+     yörüngede kerteriz teğetseldir, araç merkeze **hiç bakmaz** ve
+     hedef 30°'lik görüş açısının dışında kalır. Ölçüm: iki kare
+     fazının ikisi de 120 s zaman aşımına düştü, tespit onaylanmadı.
+     Biçme deseni iki nedenle doğru olan: şeritler boyunca hedef
+     pruvada kalır ve nesnenin gerçek konumu şartnamede yok (`TBD`),
+     o yüzden aranan şey **kapsamadır**, belirli bir noktaya bakmak
+     değil. Şerit sayısı `ceil` ile hesaplanır: `round` ile 9 m'ye 3
+     şerit düşüyordu ve aralık istenen 4.0 m yerine 4.5 m oluyordu.
+
+149. **Tespit bir orandır, olasılık değil:** `P = 1 − exp(−λ·Δt)`.
+     Doğrudan "her adımda p olasılıkla tespit" dersek 1 kHz'de koşan
+     bir simülasyon 50 Hz'de koşandan 20 kat hızlı tespit eder ve sonuç
+     integrasyon adımına bağlı hale gelir. Oran biçiminde beklenen
+     tespit süresi `1/λ`dır ve Δt'den bağımsızdır.
+
+150. **Onay ölçütü "görüşte kalma", "ardışık isabet" değil.** İlk
+     yazımda her kaçan Bernoulli denemesi sayacı sıfırlıyordu; adım
+     başına olasılık 0.02 s'de yalnızca %1 olduğu için (oran 0.55/s)
+     50 adım üst üste isabet beklemek pratikte imkânsızdı. Oran modeli
+     doğruydu, onay ölçütü yanlıştı: gerçek bir takipçi de nesneyi her
+     karede görmek zorunda değildir, görüş alanında tutmak zorundadır.
+
+151. **Kare başına ayrı tespit takipçisi.** Tek takipçi paylaşıldığında
+     `confirmed` kalıcı olduğu için Kare 2 fazı girildikten **0.02
+     saniye sonra** tamamlanmış sayılıyordu: Kare 1'in tespiti Kare
+     2'nin puanını veriyordu. İki kare bağımsız hedeflerdir.
+
+152. **Kerteriz ağırlığı kosinüs biçimli.** Görüş açısı kenarında hem
+     değer hem türev sıfırlanır, böylece kenarda titreyen bir kerteriz
+     tespit oranını zıplatmaz.
+
+153. **Kilitlenmezlik yapısal olarak kanıtlanır ve kanıt yalnızca zaman
+     aşımı kenarlarını kullanır.** `verify_no_deadlock` nihai fazlardan
+     geriye genişlik-öncelikli arama yapıyor; `guard` kenarlarına hiç
+     bakmıyor, çünkü bir guard'ın "bir gün doğru olacağını" varsaymak
+     kanıt değildir. Ölçüm: hazırlıktan nihaiye en çok 10 geçiş.
+
+154. **Yapısal kanıt tek başına yetmez**: grafik doğru olabilir ama kod
+     o grafiği uygulamayabilir. T34 her fazda zaman aşımını **gerçekten
+     zorluyor** ve ayrıca 200 rastgele bağlamla 10 dakikalık koşum
+     yapıp her koşunun nihai fazda bittiğini sınıyor.
+
+155. **Zaman aşımı hedefleri ileriye gider**, geriye değil. Geriye dönen
+     bir zaman aşımı (`dalış -> seyir -> dalış`) kilitlenmenin en kolay
+     yolu; test bu kalıbı ayrıca reddediyor.
+
+156. **Kare zaman aşımı görevi bitirmez, puan kaybıdır.** Araç yüzeye
+     çıkıp sıradaki hedefe gider. Görevi erken bitirmek, kalan süreyle
+     çarpılan `SP` puanını da sıfırlar.
+
+157. **Toplam görev süresi dolunca iptale gidilir, varışa değil.** Kalan
+     süre sıfırken varışa yönelmek puan getirmez (`SP` kalan süreyle
+     çarpılır) ve aracın nerede olduğunu belirsizleştirir.
+
+158. **İptalde de yüzeye çıkılır.** Araç bulunabilir olmak zorunda; iptal
+     referansı yüzey referansının aynısı.
+
+159. **Saha ölçüleri `TBD — şartname` ile işaretli ve rapor bunu basar**
+     (`FieldGeometry.unknown_values`). Tahmin edilmiş bir sayının
+     ölçülmüş gibi rapora girmesi, SIM_SPEC_2 §8.7'deki en büyük hatanın
+     küçük ölçekli örneğidir.
+
+160. **Tespit hedefi karenin merkezinde varsayılır.** Gerçek nesne
+     konumu şartnamede yok; merkez en az bilgi içeren seçimdir ve biçme
+     deseni merkezi pruvada geçer. Desenin kapsaması merkeze özel değil,
+     yani konum açıklandığında yalnızca bu varsayım değişir.
+
+## M13 — performans, paralel koşu, gerçek zamanlı kip
+
+161. **Toplu türev referansın yerine geçmez, karşılığıdır.** Doğruluğu
+     `Simulator.derivative`a karşı ölçülür (T42: 300 rastgele durumda
+     bağıl fark **1.4e-13**, mutlak 1.4e-14; eşik 1e-12). Fark sıfır
+     değil ve olmamalı: toplu yol `τ @ M⁻¹ᵀ`, tekil yol `M⁻¹ @ τ`
+     hesaplıyor -- matematiksel olarak aynı, kayan noktada son bitlerde
+     ayrışır. Referans tanım hâlâ `Simulator`.
+
+162. **Toplama sırası referansla aynı tutuldu** (hidrostatik, sönüm,
+     C_RB, C_A, akıntı ivmesi, iticiler). Kayan nokta toplaması
+     birleşmeli olmadığı için sıra sonucun son bitlerini belirler;
+     sırayı değiştirmek farkı 1e-13'ten büyütürdü.
+
+163. **Ölçülen hızlanma: N = 300 türevde 115 kat.** 200 örneklik bir
+     parametre kampanyası tek çekirdekte 12 saatten dakikalara düşüyor;
+     M11 bununla yapılabilir hale geliyor. Testteki eşik 20 kat, 115
+     değil: ölçüm makineye bağlı ve test makineden bağımsız olmak
+     zorunda.
+
+164. **Hızlanma yalnızca fiziği kapsar.** Kapalı döngü (sensör +
+     kestirim + kontrol) vektörize **edilmedi**; görev kampanyaları
+     tohum başına Python yükünü ödemeye devam ediyor. Onlar için doğru
+     araç süreç düzeyinde paralellik (T43). Bu sınır açıkça
+     yazılmalıydı, yoksa 115 katın her şeye uygulandığı sanılır.
+
+165. **Toplu yol tanımadığı kuvvet kaynağını reddeder.**
+     `tests/test_extensibility.py` özel bir `τ_ext` kaynağının `uwsim`
+     içinde tek satır değiştirmeden takılabildiğini kanıtlıyor; toplu
+     yol onu hesaplayamaz. Sessizce düşürmek kampanya sonuçlarını
+     kimsenin farketmeyeceği biçimde yanlış yapardı. Red, o
+     genişletilebilirlik sözleşmesinin korunma biçimi.
+
+166. **Paralel işçilere durum nesnesi değil tarif gönderilir.** Her işçi
+     konfigürasyonu kendisi yükler, RNG'sini kendi tohumundan türetir ve
+     hiçbir şey paylaşmaz. Sonuç işçi sayısından, işçi sırasından ve
+     platformdan bağımsız; Windows'un `spawn` yöntemi bir sorun değil,
+     gereklilik oluyor. Ayrıca tarif bütünüyle veriyse koşu başka bir
+     makinede birebir tekrar edilebilir.
+
+167. **T43 `array_equal` kullanır, `allclose` değil.** Determinizm kuralı
+     (SIM_SPEC 2.3) yaklaşık eşitlik değil **birebir** eşitlik ister;
+     test tek bitlik bir farkı (`np.nextafter`) yakalayabildiğini
+     ayrıca kanıtlıyor.
+
+168. **Sonuçlar girdi sırasıyla döner**, tamamlanma sırasıyla değil.
+     Havuz tamamlanma sırasıyla döndürse aynı küme farklı sırada gelir
+     ve "bit düzeyinde aynı" iddiası anlamını yitirirdi.
+
+169. **Tanınmayan bir parametre üzerine yazması hata verir.** Sessizce
+     yok saymak kampanyanın aslında hiçbir şeyi değiştirmediğini
+     saklardı: bütün koşular aynı çıkar ve duyarlılık sıfır görünür.
+
+170. **Gerçek zamanlı kip geri kalmayı gizlemez**: aşım sayılır, en
+     büyük gecikme raporlanır, `feasible` yalnızca hiç aşım yoksa
+     doğrudur. Gerçek zamanlı olduğunu söyleyip sessizce yavaş koşan bir
+     simülatör, zamanlamaya dayanan her sonucu bozar.
+
+171. **Köprü arayüzü yalnızca ad eşlemesi ve zamanlamadır.** ROS 2 topic
+     adları ve ArduSub MAVLink mesaj eşlemesi tanımlı, ama hiçbir ROS
+     ya da MAVLink paketi içe aktarılmıyor ve test bunu dosya
+     içeriğinden denetliyor (SIM_SPEC 0.8: çekirdek ROS'a bağımlı
+     kalmaz). Bu bir HIL altyapısı **değildir**.
+
+172. **Bilinmeyen kanal köprüde hata verir.** Sessizce bir topic adı
+     uydurmak, köprünün bir şey yayınladığı ama kimsenin dinlemediği
+     bir duruma yol açar.
+
+173. **Köprü bildiriminin her satırı `source: "sim"` taşır** (şartname
+     madde 7.3.1, 7.3.2.3). Asıl savunma `uwsim`i yarışma yazılımına hiç
+     sokmamaktır; bu etiket yanlışlıkla karışmayı **görünür** yapar.

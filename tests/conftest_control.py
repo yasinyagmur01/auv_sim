@@ -186,3 +186,136 @@ def oscillation_amplitude(t, signal, since):
         raise ValueError("pencere boş")
     seg = np.asarray(signal)[late]
     return float((seg.max() - seg.min()) / 2.0)
+
+
+# --- M9: gürültülü sensör takımı ve ESKF kurulumu -------------------------
+#
+# Sayılar gerçek bir orta sınıf MEMS IMU ve yarışma sınıfı yardımcı
+# sensörlerden alınmıştır. **Yer tutucu değil, tutarlı bir takım**: filtre
+# konfigürasyonu bu değerlerin aynısını kullanır, çünkü T29 beyan ile
+# gerçeğin eşleşmesini sınar.
+
+#: Jiro: 0.01 °/s/√Hz gürültü, bias rastgele yürüyüşü.
+GYRO_DENSITY = 1.75e-4
+GYRO_BIAS_DENSITY = 1.0e-5
+#: İvmeölçer: ~100 µg/√Hz.
+ACCEL_DENSITY = 9.81e-4
+ACCEL_BIAS_DENSITY = 1.0e-4
+#: Basınç sensörü: 1 cm.
+DEPTH_SIGMA = 0.01
+#: DVL huzme başına hız gürültüsü.
+DVL_BEAM_SIGMA = 0.005
+#: Manyetometre: 50 nT. **Birim nT'dir** -- alan vektörü de nT cinsinden
+#: (47000). Tesla cinsinden bir σ vermek filtreyi 10⁹ kat aşırı güvenli
+#: yapar; `update_magnetometer` bu durumu reddeder (karar 128).
+MAG_SIGMA_NT = 50.0
+#: Başlangıç kalibrasyon artıkları (sabit kısım) -- sıfır değil, çünkü
+#: sıfır bias ile bias kestirimini sınamak mümkün olmaz.
+GYRO_BIAS0 = (2.0e-4, -1.0e-4, 3.0e-4)
+ACCEL_BIAS0 = (0.01, -0.005, 0.008)
+
+
+def noisy_sensors(imu_rate=50.0, dvl=True, mag=True, altimeter=False, biased=True):
+    """Gerçekçi gürültülü sensör takımı; `(sensörler, imu)` döner.
+
+    `imu` nesnesi ayrıca döndürülür çünkü NEES izleyicisi **gerçek**
+    bias'ları ondan okur (kestirilmeyen durumları görmezden gelmek testi
+    kolaylaştırır).
+    """
+    import numpy as np
+
+    from uwsim.sensors.altimeter import Altimeter
+    from uwsim.sensors.dvl import Dvl
+    from uwsim.sensors.imu import Imu, TriadErrors
+    from uwsim.sensors.magnetometer import Magnetometer
+
+    rho_g = 1000.0 * 9.81
+    imu = Imu(
+        rate_hz=imu_rate,
+        gyro=TriadErrors(
+            noise_density=GYRO_DENSITY,
+            bias_density=GYRO_BIAS_DENSITY,
+            bias0=np.array(GYRO_BIAS0) if biased else np.zeros(3),
+        ),
+        accel=TriadErrors(
+            noise_density=ACCEL_DENSITY,
+            bias_density=ACCEL_BIAS_DENSITY,
+            bias0=np.array(ACCEL_BIAS0) if biased else np.zeros(3),
+        ),
+    )
+    out = [
+        imu,
+        DepthSensor(name="depth", rate_hz=20.0, noise_density=DEPTH_SIGMA * rho_g / 20**0.5),
+    ]
+    if mag:
+        out.append(Magnetometer(name="mag", rate_hz=20.0, noise_density=MAG_SIGMA_NT / 20**0.5))
+    if dvl:
+        out.append(Dvl(name="dvl", rate_hz=10.0, beam_sigma=DVL_BEAM_SIGMA))
+    if altimeter:
+        out.append(Altimeter(name="altimeter", rate_hz=10.0, max_range=50.0, sigma=0.02))
+    return out, imu
+
+
+def eskf_config(**overrides):
+    """Sensör beyanıyla **tutarlı** filtre konfigürasyonu.
+
+    T29 bu tutarlılığı sınar: değerler kasten bozulunca test başarısız
+    olmak zorundadır. O yüzden burada ayar sayısı yok, sensörün söylediği
+    var.
+    """
+    import numpy as np
+
+    from uwsim.autonomy.eskf import EskfConfig
+
+    base = {
+        "gyro_density": GYRO_DENSITY,
+        "accel_density": ACCEL_DENSITY,
+        "gyro_bias_density": GYRO_BIAS_DENSITY,
+        "accel_bias_density": ACCEL_BIAS_DENSITY,
+        "p0_position": 0.5,
+        "p0_attitude": np.deg2rad(2.0),
+        "p0_velocity": 0.05,
+        "p0_gyro_bias": np.deg2rad(0.05),
+        "p0_accel_bias": 0.02,
+    }
+    base.update(overrides)
+    return EskfConfig(**base)
+
+
+def sample_initial_nominal(config, z0, rng):
+    """`x̂₀ ~ N(x₀, P₀)`: tutarlılık testinin **doğru protokolü**.
+
+    Filtreyi gerçek durumda başlatmak NEES'i anlamsız kılar: başlangıç
+    hatası sıfırken kovaryans σ_p = 0.5 m iddia eder ve filtre haksız
+    yere "karamsar" görünür (ölçüm: NEES 11.1, band [13.5, 16.6]).
+    Başlangıç hatası `P₀`dan örneklendiğinde NEES 14.4 ile banda oturuyor.
+    """
+    import numpy as np
+
+    from uwsim.autonomy.eskf import NominalState, quat_from_rotvec
+    from uwsim.core.frames import quat_multiply
+
+    deviation = rng.normal(0.0, 1.0, 15) * np.sqrt(np.diag(config.initial_covariance()))
+    return NominalState(
+        p_n=np.array([0.0, 0.0, float(z0)]) + deviation[0:3],
+        q=quat_multiply(np.array([1.0, 0.0, 0.0, 0.0]), quat_from_rotvec(deviation[3:6])),
+        v_n=deviation[6:9],
+        b_g=deviation[9:12],
+        b_a=deviation[12:15],
+    )
+
+
+def eskf_estimator(config, nominal0, dvl=True, mag=True, altimeter=False):
+    """Veri yoluna bağlı ESKF kestirimcisi."""
+    from uwsim.autonomy.nav import EskfEstimator
+    from uwsim.sensors.magnetometer import field_ned
+
+    return EskfEstimator(
+        config,
+        nominal0,
+        dvl_channel="dvl.ground" if dvl else None,
+        mag_channel="mag.field" if mag else None,
+        gnss_channel=None,
+        altimeter_channel="altimeter" if altimeter else None,
+        field_n=field_ned(),
+    )
