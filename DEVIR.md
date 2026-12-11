@@ -44,7 +44,7 @@ Son güncelleme: 2026-12-11.
 
 `C:\Users\yasin\OneDrive\Desktop\auv_sim` — TEKNOFEST 2027 İnsansız Su Altı
 Sistemleri Yarışması **İleri Kategori** için bir su altı aracı (AUV)
-simülasyonu. Git deposu **değil** (henüz `git init` yapılmadı).
+simülasyonu. Git deposu (`main`; ilk commit `f951a76`, M0-M5).
 
 Girdi belgeleri (okundu, değiştirilmedi):
 
@@ -53,6 +53,11 @@ Girdi belgeleri (okundu, değiştirilmedi):
 * `SIM_SPEC.md` — simülasyonun **bağlayıcı** teknik şartnamesi. Bölüm 0-12,
   T1-T12 doğrulama testleri, M0-M4 kilometre taşları. Bütün tasarım
   kararları bu belgeye dayanır.
+* `SIM_SPEC_2.md` — **Aşama 2 şartnamesi** (bağlayıcı, yazıldı 2026-12-11):
+  otonomi yığını. Ayrık zaman omurgası, sensörler, aktüatör gerçekçiliği,
+  kontrol, kestirim, güdüm/görev, puanlama, bozucular, performans.
+  M6-M13 taşları ve T13-T43 kabul testleri. Donanımsız yapılabilecek
+  kapsamın tamamı orada.
 
 ##### Şartnameden kritik kısıt
 
@@ -431,10 +436,58 @@ Yeni oturumun tekrar düşmemesi için:
 
 #### 9. Sırada ne var
 
-Donanım gerektirmeyen her şey bitti. Kalanlar donanıma ya da dış veriye
-bağlı (hepsi SIM_SPEC 11'de zaten kapsam dışı ilan edilmiş):
+`SIM_SPEC.md`'nin (Aşama 0-2) kapsamı **bitti**: M0-M5, 252 test. Devamı
+**`SIM_SPEC_2.md`**'de bağlayıcı şartname olarak yazıldı: donanımsız
+yapılabilecek en geniş kapsam, M6-M13 taşları ve T13-T43 kabul testleri.
+Aşağıdaki özet onun yerine geçmez; ayrıntı, gerekçe ve kabul kriterleri
+orada.
 
-**Donanım/veri gerektirenler:**
+##### Mimari önkoşul (her şeyin önünde)
+
+**M6a — ayrık zaman omurgası.** Mevcut döngü sürekli zamanlıdır ve komut
+kancası `derivative()` içinden, RK4 adımı başına **4 kez**, ara durumlarla
+çağrılır. Bir otonomi yığını bunun üstüne oturamaz: kontrolcü durum taşır
+(integral, filtre, görev durum makinesi), çıkışını periyot boyunca tutmalıdır
+(ZOH), ve **gerçek durumu görmemelidir**. Gürültü de türevin içine giremez
+(RK4 dört değerlendirme yapar; determinizm `dt`'ye bağlanır ve DOP853 çapraz
+doğrulaması anlamsızlaşır). Çözüm iki oranlı döngü: dış döngü kontrol
+periyodunda sensör->kestirim->güdüm->kontrol->dağıtım, iç döngü `dt` adımlı
+RK4; `derivative()` **saf kalır**. Ayrıntı: `SIM_SPEC_2.md` Bölüm 1.
+
+##### Taşlar ve kritik yol
+
+| Taş | Kapsam | Boyut |
+|---|---|---|
+| **M6a** | Ayrık zaman omurgası, `MeasurementBus`, ZOH, RNG disiplini, sinyal kanalları, sınır/sağlık denetimi | orta |
+| **M6b** | Sensörler: IMU, derinlik, altimetre, DVL, GPS, manyetometre | büyük |
+| **M7** | Ölü bant/doyma/kuantizasyon, batarya modeli (gerilim çökmesi), kısıtlı ters dağıtım | orta |
+| **M8** | Kontrol (gerçek durumla): **Oto İrtifa**, **Oto Kerteriz**, derinlik, hız, roll/pitch; `verify/linearize.py` | büyük |
+| **M9** | ESKF + NEES/NIS tutarlılık + ölü hesap sürüklenmesi | büyük |
+| **M9b** | Kontrolü kestirime bağla | küçük |
+| **M10** | Güdüm + görev durum makinesi + saha + tespit vekili | orta |
+| **M13** | Performans (topluluk vektörizasyonu), paralel koşu, gerçek zamanlı kip + köprü arayüzü | orta |
+| **M11** | Puanlama + Monte Carlo kampanyası + puan üzerinde Sobol | orta |
+| **M12** | Kablo, akıntı profili, eğimli zemin, dalga | büyük |
+
+**Kritik yol:** M6a -> M6b -> M9 -> M9b -> M10 -> M11. M7 -> M8 kolu M6b ile
+paralel yürür (M8 gerçek durumla çalıştığı için sensörleri beklemez).
+**M13, M11'den önce bitmelidir:** ölçülen hız gerçek zamanın 2.85 katı
+(dt=1 ms, 8 itici, tam 6-DOF, tek çekirdek, ~2850 adım/s), yani 200 örneklik
+tam görev kampanyası ~12 saat sürer ve M11 pratikte kullanılamaz.
+
+##### İki bulgunun doğrudan devamı
+
+* **M5'in duyarlılık bulgusu bir tasarım şartına dönüşür.** Derinlik
+  sapmasının σ'sının %99'u ağırlık/kaldırmadan geliyor ve net kuvvetin
+  (≈ -2 N) işareti bile belirsiz (hacimde %3 -> B'de ±6.8 N). M8'de net
+  kaldırma **çevrimiçi kestirilir** ve kalıcı derinlik hatasının bandın her
+  yerinde sıfıra gittiği T28 ile sınanır.
+* **Karar 42'deki pitch kararsızlığı analitik olarak teyit edilir.** M8'in
+  `verify/linearize.py`'si denge noktasında sayısal Jacobian'dan A, B
+  üretir; özdeğerler kararsızlığı gösterir, kazançlar deneme yanılma yerine
+  marjla ayarlanır (T26).
+
+##### Donanım/veri gerektirenler (değişmedi)
 
 * **Gerçek parametreler.** `configs/vehicles/example_auv.yaml` SIM_SPEC
   7.4'ten gelen örnek değerlerdir. Gerçekleri CAD kütle özellikleri, suda
@@ -443,38 +496,19 @@ bağlı (hepsi SIM_SPEC 11'de zaten kapsam dışı ilan edilmiş):
   merkezi.**
 * **İtici eğrisi.** Üreticinin PWM-itki-voltaj verisi + yük hücresi tezgâh
   testi.
+* **Sensör gürültü büyüklükleri.** Datasheet gerektirir; `SIM_SPEC_2.md`
+  yapıyı kurar, sayılar `source: "YER TUTUCU"` ile girilir.
 * **Havuz/deniz doğrulaması.** Simülasyon en iyi hâlde kendi
   parametrelerine sadıktır; gerçeğe uygunluğu ancak ölçümle doğrulanır.
 
-**Donanım gerektirmeyen ama SIM_SPEC'in kapsam dışı bıraktıkları:**
-
-* **Sensör katmanı** (SIM_SPEC 11): IMU, basınç (dinamik basınç ½ρv²
-  dahil), yüzeyde çalışan ve fix süresi olan GPS, altimetre,
-  manyetometre; gecikme/jitter/saat kayması. Anlamlı gürültü modelleri
-  datasheet gerektirir, ama arayüz şimdiden tasarlanabilir.
-  `SensorSource` kancası **henüz yok**; `ForceSource` gibi eklenmeli.
-* **Kablo modeli** (`τ_ext`, topaklanmış kütle zinciri). Arayüz hazır:
-  `tests/test_extensibility.py` basit bir kablo kuvvetini `uwsim` içinde
-  hiçbir satır değiştirmeden takıyor ve bunun kuvvet dökümünde, CSV'de,
-  meta veride ve güç denetiminde doğru göründüğünü kanıtlıyor —
-  **gerçek model için şablon orada.**
-* **Kestirim ve kontrol test tezgâhı:** EKF, RMSE/NEES metrikleri, Sobol
-  duyarlılığı.
-* **ROS 2 + ArduSub SITL köprüsü.**
-* **Senaryo katmanı:** görev + saha + puanlama (ilk senaryo TEKNOFEST 2027
-  İleri Kategori). Kare 1/Kare 2 geometrisi, 10 dk bütçesi,
-  `SP = GP × (kalan/600)` puanlaması.
-
-**Küçük işler:**
+##### Küçük işler
 
 * **Lognormal örnekleme** (karar 66). `sigma_pct: 50` taşıyan sönüm
   parametrelerinde normal dağılımdan çekilen örneklerin ~%2.3'ü negatife
   düşüyor ve pozitiflik tabanına kırpılıyor; bu sonucu az miktarda yanlı
   yapar. `sampling.py`'ye parametre başına
   `distribution: normal | lognormal | uniform` eklenmeli.
-* `git init` + ilk commit (depo henüz versiyonlanmıyor).
-* Eğimli zemin (şartname 4.2.1) — şu an düz.
-* Parquet çıktısı (ertelendi, karar 23).
+* Parquet çıktısı (ertelendi, karar 23) — kampanya çıktıları büyüyünce.
 
 ---
 
