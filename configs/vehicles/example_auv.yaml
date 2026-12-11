@@ -1,0 +1,30 @@
+# configs/vehicles/example_auv.yaml — ÖRNEK DEĞERLER, gerçek araç ölçümleri TBD
+# Şartname sınırları (Madde 7.2.2): kütle <= 25 kg, hiçbir ölçü > 120 cm.
+name: example_auv
+reference_point: "ağırlık merkezi"
+inertia_about: origin          # "origin" | "cog"  (bkz. docs/DECISIONS.md)
+mass:        {value: 23.0,  unit: kg,   source: "örnek", sigma: 0.1}
+inertia:     {value: [[0.45,0,0],[0,0.80,0],[0,0,0.85]], unit: kg*m^2, source: "örnek", sigma_pct: 15}
+r_g:         {value: [0, 0, 0],      unit: m, source: "tanım gereği (orijin = CoG)"}
+volume:      {value: 0.0232, unit: m^3, source: "örnek (tatlı suda hafif pozitif yüzerlik)", sigma_pct: 3}
+r_b:         {value: [0, 0, -0.03],  unit: m, source: "örnek", sigma: 0.005}
+added_mass_diag: {value: [6.0, 12.0, 15.0, 0.12, 0.15, 0.10], unit: dimensionless, source: "örnek; birimler: kg (öteleme), kg*m^2 (dönme)", sigma_pct: 30}
+damping:
+  linear_diag: {value: [4.0, 6.0, 8.0, 0.1, 0.1, 0.1], unit: dimensionless, source: "örnek; N*s/m ve N*m*s/rad", sigma_pct: 50}
+  quadratic:
+    surge: {cd: 1.0, area: {value: 0.07, unit: m^2, source: "örnek"}, sigma_pct: 30}
+    sway:  {cd: 1.1, area: {value: 0.10, unit: m^2, source: "örnek"}, sigma_pct: 30}
+    heave: {cd: 1.2, area: {value: 0.14, unit: m^2, source: "örnek"}, sigma_pct: 30}
+    roll_pitch_yaw: {value: [0.5, 0.6, 0.6], unit: dimensionless, source: "örnek; N*m*s^2/rad^2", sigma_pct: 50}
+submerged_table: null        # M3: tools/submerged_volume_table.py çıktısı (CSV yolu)
+thrusters:
+  model: configs/thrusters/example_thruster.yaml
+  units:                      # 8 itici: 4 yatay vektörel + 4 dikey (ÖRNEK yerleşim)
+    - {name: h_fl, position: [ 0.20,  0.15, 0.0], direction: [ 0.707, -0.707, 0]}
+    - {name: h_fr, position: [ 0.20, -0.15, 0.0], direction: [ 0.707,  0.707, 0]}
+    - {name: h_rl, position: [-0.20,  0.15, 0.0], direction: [ 0.707,  0.707, 0]}
+    - {name: h_rr, position: [-0.20, -0.15, 0.0], direction: [ 0.707, -0.707, 0]}
+    - {name: v_fl, position: [ 0.15,  0.20, 0.0], direction: [0, 0, 1]}
+    - {name: v_fr, position: [ 0.15, -0.20, 0.0], direction: [0, 0, 1]}
+    - {name: v_rl, position: [-0.15,  0.20, 0.0], direction: [0, 0, 1]}
+    - {name: v_rr, position: [-0.15, -0.20, 0.0], direction: [0, 0, 1]}

@@ -1,0 +1,11 @@
+# configs/environments/harbor.yaml — liman/koy (deniz), TEKNOFEST İleri Kategori ortamı
+# Şartname Madde 7.1.1: maçlar denizde (liman içinde veya korunaklı bir koyda) yapılır.
+name: harbor
+rho:       {value: 1020, unit: kg/m^3, source: "tahmin; sahada hidrometreyle ölçülecek", range: [1012, 1028]}
+g:         {value: 9.81, unit: m/s^2,  source: "standart"}
+current_n: {value: [0.1, 0.0, 0.0], unit: m/s, source: "varsayım; saha ölçümü TBD"}
+current_speed_range: {value: [0.0, 0.3], unit: m/s, source: "varsayım"}   # Monte Carlo'da yön ve hız rastgele
+seabed:    {flat_depth: {value: 8.0, unit: m, source: "TBD; şartnamede sonradan açıklanacak"}}
+visibility:  null
+sound_speed: null
+mag_field:   null

@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "uwsim"
+version = "0.1.0"
+description = "Araç ve görevden bağımsız su altı aracı simülasyon platformu (Fossen 6-DOF)"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "pint>=0.22",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+mesh = ["trimesh>=4.0", "shapely>=2.0", "manifold3d>=2.3"]
+plot = ["matplotlib>=3.7"]
+dev = ["pytest>=7.0", "ruff>=0.5"]
+
+[project.scripts]
+uwsim = "uwsim.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["uwsim*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# --strict-markers: yanlis yazilmis bir isaretci sessizce yok sayilmasin,
+# yoksa @pytest.mark.slwo gibi bir yazim hatasi testi gorunmez kilar.
+addopts = "--strict-markers"
+filterwarnings = ["error::RuntimeWarning"]
+markers = [
+    "slow: uzun ufuklu kabul koşuları (60 s simülasyon); varsayılan koşuda da çalışır, hızlı yineleme için `-m 'not slow'`",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

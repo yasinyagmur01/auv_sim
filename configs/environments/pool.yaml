@@ -1,0 +1,10 @@
+# configs/environments/pool.yaml — havuz (tatlı su), belirsizliksiz referans ortam
+name: pool
+rho:       {value: 1000.0, unit: kg/m^3, source: "tatlı su, 4 C, tablo"}
+g:         {value: 9.81,   unit: m/s^2,  source: "standart"}
+current_n: {value: [0.0, 0.0, 0.0], unit: m/s, source: "havuzda akıntı yok (tanım)"}
+seabed:    {flat_depth: {value: 3.0, unit: m, source: "örnek havuz derinliği"}}
+# Sensör katmanı için yer tutucular (M0-M4'te kullanılmaz, bkz. SIM_SPEC Bölüm 5)
+visibility:  null
+sound_speed: null
+mag_field:   null

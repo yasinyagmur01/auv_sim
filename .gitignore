@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+out/
+runs/
+.venv/
+
+# TEKNOFEST şartname PDF'i: TEKNOFEST'in belgesi, bu deponun telif hakkı
+# sahibi olduğu bir dosya değil. Depo herkese açık olduğu için üçüncü
+# tarafın belgesini yeniden yayımlamamak adına dışarıda tutuldu.
+# Projeyi kuran kişi dosyayı kendi klasörüne koymalı; içeriği kodun
+# çalışması için gerekli değil, yalnızca referanstır.
+2027_*Şartnamesi*.pdf
