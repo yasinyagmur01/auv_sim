@@ -9,6 +9,7 @@ kısmı: altimetre/iskandil/DVL, IMU, manyetometre, GPS/GNSS, basınç.
 Kamera kapsam dışıdır (SIM_SPEC_2 Bölüm 8).
 """
 
+from uwsim.sensors.ahrs import Ahrs, wrap_angle
 from uwsim.sensors.altimeter import Altimeter
 from uwsim.sensors.base import (
     AxisErrors,
@@ -30,6 +31,7 @@ from uwsim.sensors.magnetometer import Magnetometer, field_ned
 
 __all__ = [
     "P_ATM",
+    "Ahrs",
     "Altimeter",
     "AxisErrors",
     "BiasRandomWalk",
@@ -51,4 +53,5 @@ __all__ = [
     "saturate",
     "sensor_rng",
     "white_sigma",
+    "wrap_angle",
 ]

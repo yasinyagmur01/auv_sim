@@ -226,14 +226,123 @@ class Battery:
     def depleted(self) -> bool:
         return self.soc <= 0.0 or self._voltage < self.params.min_voltage
 
-    def voltage_source(self):
-        """`Simulator(voltage=...)` için çağrılabilir.
+    def operating_point_for_pwm(self, curve, pwm) -> tuple[float, float, np.ndarray]:
+        """Sabit PWM'de gerilim, akım ve itkiyi **eş anlı** çözer.
 
-        Tutulan gerilimi döner; `t`'yi kullanmaz, çünkü gerilim dış döngüde
-        güncellenir ve periyot boyunca sabittir (ZOH).
+        İtki ve gerilim aynı anda birbirine bağlıdır:
+
+            f = eğri(pwm, V)     ve     V = V_oc − I(P(f))·R
+
+        İlk yazımda bu iki denklem bir adım gecikmeyle sırayla
+        güncelleniyordu (önce `f`, sonra `V`) ve sonuç **salındı**: T21
+        monoton azalma testi `[−7.58, +2.61, −1.75, +0.26, ...]` gibi işaret
+        değiştiren farklar gösterdi. Sebep cebirsel bir halkayı açık
+        (explicit) çözmekti; itki düşünce akım düşer, gerilim toparlanır,
+        itki yeniden yükselir.
+
+        Çözüm: `g(V) = V − (V_oc − I(P(eğri(pwm, V)))·R` fonksiyonunun
+        kökü. `V` arttıkça itki artar, güç artar, akım artar, sağ taraf
+        düşer; dolayısıyla `g` **kesin artandır** ve ikili arama kökü
+        garantili bulur. Newton'a gerek yok, eğri parçalı doğrusal
+        olduğundan türev süreksizdir.
+
+        Returns:
+            (gerilim, akım, itki vektörü).
+        """
+        v_oc = self.params.ocv(self.soc)
+
+        def residual(v: float) -> float:
+            f = np.asarray(curve(pwm, v), dtype=float)
+            _, current = self.solve_operating_point(self.power_model.total_power(f))
+            return v - (v_oc - current * self.params.r_internal)
+
+        if residual(0.0) > 0.0:
+            # Boşta bile talep bataryayı aşıyor: koruma noktası.
+            voltage, current = self.solve_operating_point(float("inf"))
+            return voltage, current, np.asarray(curve(pwm, voltage), dtype=float)
+
+        lo, hi = 0.0, v_oc
+        for _ in range(80):
+            mid = 0.5 * (lo + hi)
+            if residual(mid) < 0.0:
+                lo = mid
+            else:
+                hi = mid
+        voltage = 0.5 * (lo + hi)
+        thrust = np.asarray(curve(pwm, voltage), dtype=float)
+        _, current = self.solve_operating_point(self.power_model.total_power(thrust))
+        return voltage, current, thrust
+
+    def update_from_pwm(self, curve, pwm, dt: float) -> tuple[float, np.ndarray]:
+        """Eş anlı çalışma noktasını çözer, SOC'u ilerletir.
+
+        `update`ten farkı: itki **verilmez**, PWM'den çözülür. Kapalı
+        döngüde doğru olan budur -- otonomi PWM komut eder, üretilen itki
+        o anki gerilime bağlıdır.
+        """
+        if dt < 0.0:
+            raise ValueError("dt negatif olamaz")
+        voltage, current, thrust = self.operating_point_for_pwm(curve, pwm)
+        self.charge_c += current * dt
+        self.energy_j += voltage * current * dt
+        self.soc = float(np.clip(self.soc - current * dt / self.params.capacity_coulomb, 0.0, 1.0))
+        self._voltage = voltage if voltage >= self.params.min_voltage else 0.0
+        self._current = current
+        return self._voltage, thrust
+
+    def voltage_source(self):
+        """Tutulan gerilimi dönen çağrılabilir.
+
+        `t` **isteğe bağlıdır** ve kullanılmaz: gerilim dış döngüde
+        güncellenir ve kontrol periyodu boyunca sabittir (ZOH). İki ayrı
+        çağıran var ve sözleşmeleri farklı -- `Simulator(voltage=...)` onu
+        `voltage(t)` diye çağırır, otonomi ise `voltage()` diye. Aynı
+        nesnenin ikisine de hizmet etmesi gerekir, yoksa gerilim
+        kaynaklarından biri bağlanmadan kalır.
         """
 
-        def read(t: float) -> float:
+        def read(t: float | None = None) -> float:
             return self._voltage
 
         return read
+
+
+class BatteryPlant:
+    """Bataryayı `run_closed_loop`un **fizik tarafı** kancası olarak sarar.
+
+    Gerilim bir fizik durumudur, otonominin değil: araç ne komut ederse
+    etsin batarya boşalır ve gerilim düşer. İlk yazımda batarya
+    `ControlAutonomy` içinde güncelleniyordu; bu, hem komut edilen itkiyi
+    (gerçekleşeni değil) kullanmak hem de otonomiye ait olmayan bir durumu
+    ona vermek demekti. Doğru yer burası: ZOH'un **tuttuğu** komutla, her
+    kontrol periyodunda bir kez.
+    """
+
+    def __init__(self, battery: Battery, curve, soc0: float | None = None) -> None:
+        self.battery = battery
+        self.curve = curve
+        self.soc0 = soc0
+        self.history: list[tuple[float, float, float]] = []
+
+    def reset(self) -> None:
+        self.battery.reset(self.soc0)
+        self.history = []
+
+    @property
+    def voltage(self) -> float:
+        return self.battery.voltage
+
+    def voltage_source(self):
+        return self.battery.voltage_source()
+
+    def step(self, t: float, dt: float, command, state, sim) -> dict:
+        """Bir kontrol periyodu; kaydedilecek kanalları döner."""
+        voltage, thrust = self.battery.update_from_pwm(self.curve, command, dt)
+        self.history.append((float(t), voltage, self.battery.soc))
+        return {
+            "batt.voltage": np.array([voltage]),
+            "batt.soc": np.array([self.battery.soc]),
+            "batt.current": np.array([self.battery.current]),
+            "batt.energy_wh": np.array([self.battery.energy_wh]),
+            "batt.thrust_available": thrust,
+        }

@@ -28,6 +28,7 @@ import yaml
 from uwsim.params import units
 from uwsim.params.loader import config_hash, load_param
 from uwsim.params.schema import ParamError, ParamSpec
+from uwsim.sensors.ahrs import Ahrs
 from uwsim.sensors.altimeter import Altimeter
 from uwsim.sensors.base import AxisErrors
 from uwsim.sensors.depth import DepthSensor
@@ -52,6 +53,7 @@ _EXPECTED_DIM = {
     "warm_ttff": units.DIM_TIME,
     "warm_hold": units.DIM_TIME,
     "tau_corr": units.DIM_TIME,
+    "tau_filter": units.DIM_TIME,
     "position": units.DIM_LENGTH,
     "min_range": units.DIM_LENGTH,
     "max_range": units.DIM_LENGTH,
@@ -231,8 +233,20 @@ def _build_mag(spec: ParamSpec, prefix: str, name: str) -> Magnetometer:
     )
 
 
+def _build_ahrs(spec: ParamSpec, prefix: str, name: str) -> Ahrs:
+    return Ahrs(
+        **_common(spec, prefix, name),
+        angle_sigma=float(_get(spec, f"{prefix}.angle_sigma", 0.0)),
+        heading_sigma=float(_get(spec, f"{prefix}.heading_sigma", 0.0)),
+        heading_bias=float(_get(spec, f"{prefix}.heading_bias", 0.0)),
+        rate_density=float(_get(spec, f"{prefix}.rate_density", 0.0)),
+        tau_filter=float(_get(spec, f"{prefix}.tau_filter", 0.0)),
+    )
+
+
 #: Tip adı -> kurucu. Tanınmayan tip hata verir.
 BUILDERS = {
+    "ahrs": _build_ahrs,
     "imu": _build_imu,
     "depth": _build_depth,
     "altimeter": _build_altimeter,

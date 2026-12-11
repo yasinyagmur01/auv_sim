@@ -453,3 +453,161 @@ tek satırla kayıt altına alınır. En yeni kayıt en altta.
     taşırdı. İtici akımının alan bozulması modellenir
     (`current_coupling`): kerterizi **komutla ilintili** hâle getiren,
     pratikte en can sıkıcı gerçek hata.
+
+## M7 — aktüatör gerçekçiliği
+
+92. **Kısıtlı dağıtım, aktif küme benzeri kırpmayla çözülür.**
+    `min ‖W(B·f − τ)‖² + λ‖f‖²` kutu kısıtlarıyla: kısıtsız çöz, sınırı
+    aşanları sınıra sabitle, kalanla artığı yeniden dağıt. Her yinelemede
+    en az bir itici sabitlendiği için sonlu adımda durur. Tam bir QP
+    çözücü bağımlılık ekler ve bu problem boyutunda (6×8) kazancı yoktur.
+93. **Ölü bant dışbükey değildir; yuvarla ve bir kez yeniden dağıt.**
+    `f ∉ (−f_dead, f_dead)` kısıtı ikili bir seçim ağacı demektir (8 itici
+    için 2⁸ = 256 alt problem). Seçim: sınırlı en küçük kareleri çöz, ölü
+    bant içindekileri sıfıra yuvarla, kalanla artığı **bir kez** daha
+    dağıt ve orada dur. Tam optimum değil, ama hızlı ve öngörülebilir.
+94. **Dağıtım artığı bildirilir, sessizce yutulmaz.** M4'te "komut
+    sessizce yok sayılıyordu" kusurunun aynı sınıfı. `tau_residual`
+    kontrolcünün anti-windup sinyalidir; raporlanmazsa integral doyma
+    altında büyür ve araç serbest kaldığında fırlar.
+95. **Eksen ağırlığını küçültmek yetmez, sıfırlamak gerekir** (ölçüm).
+    Beklenti, ulaşılamaz roll'a küçük ağırlık verince en küçük karelerin
+    derinliği kurtarmasıydı. Ölçüm yalanladı: `w_K = 0.01` ile derinlik
+    artığı 98.0 N, `w_K = 1` ile de 98.0 N -- birebir aynı. Ağırlığın tek
+    rakibi `λ‖f‖²`dir; roll'un gram matrisi 0.16, `w_K²·0.16 = 1.6e-5`,
+    λ = 1e-6'dan hâlâ on kat büyük. `w_K = 0` ile derinlik tam üretilir.
+    Eksen feda etmek **ikili** bir karardır.
+96. **Ulaşılabilirlik sorusu düzenlileştirmesiz sorulur.** İlk yazımda
+    `achievable_set_report` roll kabiliyetini 0.16 N·m sanıyordu; gerçek
+    değer 32.0 N·m, yani 200 kat fazla. Sebep, λ'nın ulaşılabilir bir
+    wrench'te bile bıraktığı küçük artığın, gram matrisi küçük eksenlerde
+    göreli olarak büyük görünmesiydi. Rapor `lam=0` ile çalışır.
+97. **İtki eğrisinin tersi, ölü bant platosunun kenarını kullanır.**
+    Tabloda sıfır itki birden çok PWM'e karşılık gelir (16 V'ta 1420 ve
+    1500 µs). Plato tek noktaya indirilirken sıfır olmayan bölgeye en
+    yakın uç seçilir: 0⁺ itki isteyen komut, iticinin dönmeye başladığı
+    PWM'i vermelidir. İlk yazımda nötr seçildiği için −5 N isteği −3.83 N
+    üretiyordu; T19 gidiş-dönüş testi yakaladı.
+98. **Monotonluk PWM sırasında denetlenir.** İlk yazımda itkiye göre
+    sıralandıktan **sonra** bakılıyordu; sıralama monotonluğu zorla
+    sağladığı için denetim hiçbir şey yakalamıyordu ve "artan değil"
+    testi hata vermedi. Sıralama bir denetimi geçersiz kılabilir.
+99. **İtki -> güç, pervane disk teorisinden.** `P = T^{3/2}/(η·√(2ρA)) +
+    P_boş`. Üs 3/2 fizikten gelir; uydurulan tek parametre `η`dir ve yük
+    hücresiyle tezgâhta doğrulanabilir. Keyfi bir polinom uydurmak, aynı
+    sayıyı doğrulanamaz hâle getirirdi.
+100. **Batarya çalışma noktası eş anlı çözülür (ikili arama).** `f =
+    eğri(pwm, V)` ve `V = V_oc − I(P(f))·R` cebirsel bir halkadır. İlk
+    yazımda sırayla güncelleniyordu ve sonuç **salındı**: sabit PWM'de
+    itki farkları `[−7.58, +2.61, −1.75, +0.26, ...]` gibi işaret
+    değiştiriyordu. `g(V) = V − (V_oc − I·R)` kesin artan olduğundan ikili
+    arama kökü garantili bulur. T21'in monotonluk testi bunu kilitler.
+101. **Batarya fizik tarafındadır, otonominin içinde değil.** Gerilim bir
+    durumdur: araç ne komut ederse etsin batarya boşalır. `BatteryPlant`,
+    `run_closed_loop`un `plant` kancasına verilir ve **tutulan** komutla
+    her kontrol periyodunda bir kez çalışır. İlk yazımda `ControlAutonomy`
+    içindeydi; bu hem komut edilen itkiyi (gerçekleşeni değil) kullanmak
+    hem de otonomiye ait olmayan bir durumu ona vermek demekti.
+102. **Gerilim kaynağı hem simülatöre hem otonomiye bağlanır.** Birini
+    atlamak sessizce tutarsız bir koşu üretir: simülatör 16 V sabitiyle
+    itki üretirken batarya kendi başına boşalır, otonomi de 16 V sanır.
+    `voltage_source()` bu yüzden `t`'yi **isteğe bağlı** alır; iki
+    çağıranın sözleşmesi farklıdır.
+103. **İtici sınırları eğriden okunur** (`ThrusterLimits.from_curve`),
+    elle yazılmaz. Elle `f_max` yazmak, eğrinin söylediğinden fazlasını
+    istemeye ve dağıtımın ulaşılamaz komut üretmesine yol açar.
+104. **Uç gerilim kapalı döngüde monoton değildir ve olmamalı.** Yük
+    değişir, yük azalınca `I·R` küçülür ve gerilim toparlanır. Monotonluk
+    yalnızca sabit PWM'de geçerlidir. Kapalı döngüde monoton olan SOC ve
+    `V_oc`'tur; testler buna bakar.
+
+## M8 — kontrol katmanı
+
+105. **Kontrol, kestirimden ideal sensörle izole edilir.** "Kontrolcüye
+    gerçek durumu ver" seçeneği T16'yı ihlal eder ve mimariyi bozar.
+    Gürültüsüz, gecikmesiz bir sensör takımı aynı bilgiyi verirken yığın
+    hâlâ yalnızca veri yolunu görür. Yönelim için `Ahrs` sensörü eklendi
+    -- gerçek araçlarda da bulunan bir modül, uydurma bir kanal değil.
+106. **Derinlik ve irtifa halkaları kademelidir.** Konumdan doğrudan
+    kuvvet değil, önce **hedef dikey hız** üretilir. İki kazanç: dikey hız
+    sınırlanabilir (araç 0.2 m/s'den hızlı dalmasın; T23 bunu ölçer) ve
+    hız halkasının kazançları hidrodinamik sönümden tahmin edilebilir.
+107. **Kaldırma ileri beslemesi kontrolcünün içindedir ve kestirime
+    dahildir.** `B − W ≈ ff + ki·I`. İlk yazımda yalnızca `−ki·I`
+    döndürülüyordu; ileri besleme doğruyken integral sıfıra gittiği için
+    kestirim de sıfır diyordu -- yani "net kaldırma yok". Doğru
+    parçalanma: ileri besleme parametrelerin söylediği, integral
+    **parametrelerin yanlış olduğu kadarı**. M5 hacimde %3 belirsizliğin
+    B'de ±6.8 N ettiğini ölçtü; T28 bandın beş noktasında kestirimin
+    gerçek değere 0.5 N içinde yakınsadığını gösteriyor.
+108. **Yönelim halkaları ölçülen jiro hızını kullanır, açının türevini
+    almaz.** Türev filtresi (`tau_d = 0.05` s) 0.8 m/s'te pitch'i ±9.4°
+    genlikli kalıcı bir limit çevrimine sokuyordu ve kazancı artırmak
+    **kötüleştiriyordu** (±15°, τ_M 20 N·m sınırında). Filtrenin ~5°'si ve
+    iticinin 0.15 s gecikmesinin ~14°'si, kapalı döngü kazanç geçişinde
+    (~6 rad/s) faz marjını tüketiyordu. Ölçülen hıza geçince çevrim her
+    hızda tamamen kayboldu (0.000°). Jiro hem gecikmesiz hem türevden çok
+    daha az gürültülüdür; `tau_d = 0` ise gerçek sensörle kullanılamaz.
+    T27 bu mekanizmayı kasten geri getirerek testin boş olmadığını
+    kanıtlar.
+109. **Yönelim halkalarında integral yoktur**; `ki != 0` verilmesi hata
+    verir. Referans 0'dır ve sabit moment bozucusu beklenmez (kaldırma
+    merkezi ağırlık merkezinin üstünde). Sapma varsa kaynağı ağırlık
+    dağılımıdır, integral değil.
+110. **Anti-windup eksen başınadır ve eşiği bağıldır.** İlk yazımda tek
+    küresel bayrak ve mutlak eşik (`‖artık‖ > 1e-6`) vardı. Sonuç:
+    `freeze` oranı **1.000**, yani kapalı döngüdeki bütün integral
+    terimleri baştan sona ölü. Derinlik yine tutuluyordu çünkü ileri
+    besleme tam doğruydu; ileri beslemesi olmayan ileri hız halkası
+    0.8 m/s hedefinde 0.651'de kaldı ve kerteriz hatası kapanmadı.
+    `short_axes(rel_tol=1e-3, abs_floor=1e-2)` hem λ artığını eler hem de
+    her halkayı yalnızca kendi eksenine bağlar. Eksen seçimi aktüatör
+    grubuna göredir: pitch ve derinlik aynı dört dikey iticiyi paylaşır,
+    o yüzden pitch doyduğunda Z'nin donması **doğrudur**.
+111. **`yaw_kp = 4.0` ölçümden türetildi.** Araç yön olarak kararsızdır;
+    doğrusallaştırma büyüme oranını `≈ 2.29·u − 0.137` 1/s verir (0.8
+    m/s'te 1.69 1/s). Halka bant genişliği kararsız modun en az iki katı
+    olmak zorundadır. İlk denemedeki 1.2 rad/s yetersizdi: kerteriz ±2.3°
+    genlikli kalıcı salınımda kalıyordu.
+112. **Doğrusallaştırma Euler açılarıyla, giriş doğrudan wrench ile.**
+    Kuaterniyonun norm kısıtı `∂f/∂q`yi tekil yapar. Euler, θ = ±90°'de
+    geçersizdir ve o durumda **hata verir**, sessizce yanlış `A`
+    üretmez. Giriş wrench olduğundan doğrusal model dağıtımdan ve itici
+    gecikmesinden bağımsız kalır.
+113. **Denge artığı konum türevlerini içermez.** İleri seyirde `ṗ = R·v_b
+    ≠ 0`'dır ve bu bir denge ihlali değil, serbest integratörün doğal
+    davranışıdır. İlk yazımda 0.8 m/s'lik bir süzülme noktası "artık 0.8"
+    diye raporlanıyor, denge bozukmuş gibi görünüyordu.
+114. **Baskın kararsızlık pitch değil, yön kararsızlığıdır** (karar 42'nin
+    düzeltilmesi ve genişletilmesi). 0.8 m/s'te iki kararsız mod var:
+    `+1.692` (baskın bileşenler `r`, `yaw`, `v` -- weathercock) ve
+    `0.121 ± 1.644j` (baskın bileşenler `q`, `pitch`, `w` -- karar 42'nin
+    işaret ettiği pitch modu, salınımlı ve zayıf). Karar 42 pitch'i
+    görmüştü ama daha güçlü olan yön modunu değil.
+115. **Kritik hız 0.060 m/s** (yeni sonuç). Büyüme oranı `2.29·u − 0.137`
+    olduğundan orijinden geçmez; kesişim dönme sönümünün payıdır. Tarama
+    bunu bağımsız doğruluyor: 0.04 m/s'te hiç kararsız mod yok, 0.06'da
+    +0.0028 1/s. Pratik anlamı: duraklama ve konum tutma kipi doğal olarak
+    kararlıdır, kerteriz halkasının yüksek bant genişliğine yalnızca
+    seyirde ihtiyaç vardır.
+116. **Küçük sinyal penceresi gerçekten küçük olmalı.** Doğrusal modeli
+    doğrusal olmayan koşuyla karşılaştırırken `v₀ = 1e-2` m/s ile ölçülen
+    büyüme 1.86 1/s çıkıyor (modelden %10 fazla): mod o kadar güçlü
+    kararsız ki bir saniyede ileri hızı düşürmeye başlıyor. `v₀ = 1e-6`
+    ile yerel oran 1.6920'ye yakınsıyor ve `expm(A·t)·x₀` yörüngeyi üç
+    anlamlı hanede izliyor. T26 artık büyüme oranı yerine **yörüngeyi**
+    karşılaştırıyor; daha güçlü bir iddia.
+117. **Faz marjı (−180°, 180°] aralığına sarılır.** `np.unwrap` fazı
+    sürekli yapar ama dalı keyfidir; sarmazsanız 448° gibi anlamsız bir
+    marj çıkar (ilk yazımda çıktı).
+118. **Oturma süresi "bandın içinde kaldığı an"dır**, "ilk girdiği an"
+    değil. Aşımla bir anlık geçiş de ikincisini sağlar ve oturmayı
+    olduğundan iyi gösterir.
+119. **Eksik ölçümde halka susar ve bildirir.** Altimetre menzil dışına
+    çıkınca dikey halka son değeri sürdürmez; `ctrl.vertical_blind`
+    kanalını kaldırır (karar 85'in kontrol tarafı). Derinlik ve irtifa
+    referansı birlikte verilirse **irtifa kazanır**: zemine çarpmamak
+    derinlik tutmaktan önemlidir ve bu seçim `ctrl.mode` ile kayda geçer.
+120. **Altimetre eğik mesafe ölçer; dikeye çevirmek kestirimcinin
+    işidir.** `h = r·cos(tilt)` yönelim bilgisi gerektirir, o yüzden
+    sensör bunu yapamaz (karar 84'ün tamamlayıcısı).

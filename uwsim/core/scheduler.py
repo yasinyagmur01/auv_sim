@@ -330,6 +330,7 @@ def run_closed_loop(
     t0: float = 0.0,
     health: HealthPolicy | None = None,
     record_truth: bool = True,
+    plant: Sequence = (),
 ) -> ClosedLoopResult:
     """İki oranlı kapalı döngü koşusu.
 
@@ -382,6 +383,16 @@ def run_closed_loop(
 
     if hold.n != sim.n_thrusters:
         raise ValueError(f"ZOH {hold.n} itici, simülatörde {sim.n_thrusters} itici")
+
+    # Fizik tarafı ayrık güncellemeleri (batarya, bozucu üreteçleri). Otonomi
+    # ile aynı periyotta ama **ondan sonra** ve tutulan komutla çalışırlar:
+    # gerilim gibi büyüklükler fizik durumudur, otonominin kararı değil.
+    for item in plant:
+        if not callable(getattr(item, "step", None)):
+            raise TypeError(f"plant öğesi step(t, dt, command, state, sim) sunmalı: {item!r}")
+        reset = getattr(item, "reset", None)
+        if callable(reset):
+            reset()
 
     # --- sensör zamanlaması ve bağımsız RNG akışları ---
     names = [s.name for s in sensors]
@@ -498,6 +509,10 @@ def run_closed_loop(
             rec.record("cmd.pwm", t, hold.value)
             for name, value in out.channels.items():
                 rec.record(name, t, value)
+            for item in plant:
+                extra = item.step(t, control_period, hold.value, st, sim)
+                for name, value in (extra or {}).items():
+                    rec.record(name, t, value)
             if record_truth:
                 rec.record("truth.p_n", t, st.p_n, columns=("x", "y", "z"))
                 rec.record("truth.nu", t, st.nu, columns=("u", "v", "w", "p", "q", "r"))
