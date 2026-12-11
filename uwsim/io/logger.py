@@ -162,6 +162,81 @@ def write_run(
     return csv_path, meta_path
 
 
+# --------------------------------------------------------------------------- #
+# Ayrık sinyal kanalları (M6a, SIM_SPEC_2 1.4)
+# --------------------------------------------------------------------------- #
+
+#: Kanal dosyasının sütunları. Uzun (long) biçim seçildi: kanallar farklı
+#: oranlarda örneklendiği için tek bir geniş tabloya sığmazlar ve
+#: ileri-doldurma gerçek örnekle tekrarlanmış değeri karıştırır.
+CHANNEL_COLUMNS = ("channel", "column", "t", "value")
+
+
+def write_channels(path: str | Path, channels: Mapping[str, Any]) -> Path:
+    """Ayrık sinyal kanallarını uzun biçimli bir CSV'ye yazar.
+
+    Satırlar kanal adı, sonra sütun adı, sonra zamana göre sıralanır:
+    determinizm için sıra tam olarak belirlenmiş olmalıdır (sözlük sırası
+    yeterli değildir).
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="\n") as fh:
+        fh.write(f"# source: {SOURCE_TAG}\n")
+        writer = csv.writer(fh, lineterminator="\n")
+        writer.writerow(CHANNEL_COLUMNS)
+        for name in sorted(channels):
+            ch = channels[name]
+            for j, col in enumerate(ch.columns):
+                for i in range(len(ch.t)):
+                    writer.writerow([name, col, _fmt(ch.t[i]), _fmt(ch.values[i, j])])
+    return path
+
+
+def write_events(path: str | Path, events) -> Path:
+    """Olay kayıtlarını CSV'ye yazar (SIM_SPEC_2 1.5)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="\n") as fh:
+        fh.write(f"# source: {SOURCE_TAG}\n")
+        writer = csv.writer(fh, lineterminator="\n")
+        writer.writerow(("t", "kind", "detail"))
+        for e in events:
+            writer.writerow([_fmt(e.t), e.kind, e.detail])
+    return path
+
+
+def write_closed_loop(
+    csv_path: str | Path,
+    result,
+    vehicle,
+    env,
+    seed: int | None = None,
+    extra: Mapping[str, Any] | None = None,
+) -> tuple[Path, Path, Path, Path]:
+    """Kapalı döngü koşusunun bütün çıktıları.
+
+    Args:
+        csv_path: Sürekli durum CSV'sinin yolu. Yanına `.meta.json`,
+            `.channels.csv` ve `.events.csv` yazılır.
+        result: `ClosedLoopResult`.
+
+    Returns:
+        (csv, meta, channels, events) yolları.
+    """
+    csv_path = Path(csv_path)
+    meta_extra = dict(extra or {})
+    meta_extra["control_period"] = float(result.control_period)
+    meta_extra["n_control_steps"] = int(result.n_control_steps)
+    meta_extra["channels"] = sorted(result.channels)
+    meta_extra["events"] = [{"t": e.t, "kind": e.kind, "detail": e.detail} for e in result.events]
+    csv_out, meta_out = write_run(csv_path, result.sim, vehicle, env, seed=seed, extra=meta_extra)
+    ch_path = csv_path.with_suffix(csv_path.suffix + ".channels.csv")
+    ch_out = write_channels(ch_path, result.channels)
+    ev_out = write_events(csv_path.with_suffix(csv_path.suffix + ".events.csv"), result.events)
+    return csv_out, meta_out, ch_out, ev_out
+
+
 def read_csv(path: str | Path) -> tuple[list[str], np.ndarray]:
     """Yazılan CSV'yi geri okur (testler ve çizim betikleri için)."""
     path = Path(path)
