@@ -236,3 +236,80 @@ def sensitivity_from_samples(
         sp=np.array(sp, dtype=float),
         gp=np.array(gp, dtype=float),
     )
+
+
+# --- görev kampanyası ------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class MissionTrial:
+    """Bir kampanya koşusunun tarifi: tohum + parametre örneği."""
+
+    seed: int
+    overrides: tuple[tuple[str, float], ...] = ()
+    label: str = ""
+
+
+def sample_trials(
+    seeds,
+    parameters: dict[str, tuple[float, float]],
+    rng_seed: int = 0,
+) -> list[MissionTrial]:
+    """Tohum × parametre belirsizliği kombinasyonu.
+
+    `parameters`: ad -> `(ortalama, σ)`. Örnekleme tohumu ayrı
+    (`rng_seed`) tutuluyor: koşu tohumunu değiştirmeden parametre
+    örneklemesini yeniden üretebilmek gerekiyor; ikisini aynı tohuma
+    bağlamak bu ikisini birbirine kilitlerdi.
+    """
+    rng = np.random.default_rng(rng_seed)
+    out = []
+    for seed in seeds:
+        draw = tuple(
+            (name, float(rng.normal(mean, sigma))) for name, (mean, sigma) in parameters.items()
+        )
+        out.append(MissionTrial(seed=int(seed), overrides=draw, label=f"tohum_{seed}"))
+    return out
+
+
+def run_score_campaign(runner, trials) -> CampaignReport:
+    """Kampanyayı koşar ve rapor üretir.
+
+    Args:
+        runner: `(MissionTrial) -> ScoreCard` çağrılabiliri. Görev
+            koşumunun kendisi buraya **enjekte edilir**; kampanya
+            modülü simülatörü, sensörleri ya da otonomiyi bilmez.
+            Böylece aynı kampanya kodu hem gerçek koşuyla hem de
+            sentetik bir koşucuyla sınanabilir.
+        trials: `MissionTrial` dizisi.
+
+    Returns:
+        Dağılım + her parametre için SP duyarlılığı.
+    """
+    trials = list(trials)
+    cards = [runner(trial) for trial in trials]
+    distribution = sample_from_scorecards(
+        cards,
+        seeds=[trial.seed for trial in trials],
+        overrides=[trial.overrides for trial in trials],
+        labels=[trial.label for trial in trials],
+    )
+    names: list[str] = []
+    for trial in trials:
+        for name, _ in trial.overrides:
+            if name not in names:
+                names.append(name)
+    sensitivities = tuple(sensitivity_from_samples(distribution, name) for name in names)
+    notes = []
+    error = std_relative_error(distribution.n)
+    if error > 0.2:
+        notes.append(
+            f"n = {distribution.n} ile σ'nın göreli hatası ±{100 * error:.1f}%: "
+            f"sıralama güvenilir değil, örnek sayısı artırılmalı"
+        )
+    return CampaignReport(
+        distribution=distribution,
+        sensitivities=sensitivities,
+        seeds=tuple(trial.seed for trial in trials),
+        notes=tuple(notes),
+    )

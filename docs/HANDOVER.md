@@ -3,8 +3,8 @@
 > **Yeni bir sohbete bu dosyayı okut, aynı yerden devam edilebilir.**
 > Bu dosya projenin o anki durumunu, nasıl çalıştığını, nelerin
 > doğrulandığını ve sıradaki işi anlatır. Tasarım gerekçeleri
-> `docs/DECISIONS.md`'de (66 numaralı karar), ölçüm sonuçları
-> `docs/VALIDATION.md`'de, şartname `SIM_SPEC.md`'de.
+> `docs/DECISIONS.md`'de (198 numaralı karar), ölçüm sonuçları
+> `docs/VALIDATION.md`'de, şartname `SIM_SPEC.md` ve `SIM_SPEC_2.md`'de.
 
 Son güncelleme: 2026-12-11.
 
@@ -63,6 +63,16 @@ manyetometre + GPS/GNSS, zorunlu **Oto İrtifa** ve **Oto Kerteriz**.
 | M3 | Akıntı ve yüzey | T6, T7a, T7b | tamam |
 | M4 | İticiler | T10 | tamam |
 | M5 | Doğrulama altyapısı (çift doğrulama) | — | tamam |
+| M6a | Ayrık zaman omurgası, `MeasurementBus`, ZOH, RNG disiplini | T13, T14, T16 | tamam |
+| M6b | Sensör katmanı (IMU, derinlik, altimetre, DVL, GPS, mag, AHRS) | T15, T17, T18 | tamam |
+| M7 | Aktüatör gerçekçiliği: ölü bant, doyma, batarya, ters dağıtım | T19-T22 | tamam |
+| M8 | Kontrol: Oto İrtifa, Oto Kerteriz, derinlik, hız, roll/pitch | T23-T28 | tamam |
+| M9 | ESKF + NEES/NIS tutarlılık + ölü hesap sürüklenmesi | T29-T31 | tamam |
+| M9b | Kontrolü kestirime bağla | T32 | tamam |
+| M10 | Güdüm + görev durum makinesi + saha + tespit vekili | T33-T35 | tamam |
+| M11 | Puanlama + Monte Carlo kampanyası + puan üzerinde duyarlılık | T36-T38 | tamam |
+| M12 | Kablo, akıntı profili, eğimli zemin (dalga hariç) | T39-T41 | tamam |
+| M13 | Toplu türev, paralel koşu, gerçek zamanlı kip + köprü arayüzü | T42, T43 | tamam |
 
 **M5 SIM_SPEC'te yoktur.** Kullanıcı "çift doğrulamayla simülasyonun
 doğruluğunu garantileyecek adımları uygula, donanım gerektirmeyen her şeyi
@@ -141,22 +151,54 @@ uwsim/
     schema.py          Param (value+unit+source+belirsizlik), ParamSpec
     loader.py          YAML→SI (load_*_spec) + türetilmiş matrisler (build_*)
     sampling.py        tohumlu Monte Carlo örnekleme
+    bus.py             MeasurementBus — otonominin gördüğü **tek** yüzey (M6a)
+    signals.py         Channel, Event, ChannelRecorder
+    scheduler.py       iki oranlı kapalı döngü, ZOH, TruthView, sağlık denetimi
+    parallel.py        süreç havuzu; işçilere nesne değil **tarif** gider (M13)
   physics/
     rigid_body.py      M_RB, C, check_inertia
     added_mass.py      M_A, C_A
     damping.py         D(ν_r), ½ρCdA
     hydrostatics.py    W, B(h), r_b(h), τ_hs, SubmergedTable
     thrusters.py       B_thr, ThrustCurve, ThrusterBank, pseudo_inverse
+    battery.py         V_oc(SOC) − I·R, pervane disk teorisi, BatteryPlant (M7)
+    batch.py           toplu türev (N, 13+n); 115 kat hızlı (M13)
+  sensors/             ← M6b; hepsi `SensorSource` protokolü
+    base.py            sensor_rng, BiasRandomWalk, kuantizasyon, doyma
+    imu.py depth.py altimeter.py dvl.py gnss.py magnetometer.py ahrs.py
+    config.py          YAML'dan sensör takımı
+  autonomy/            ← M7-M9b; gerçek durumu **görmez** (T16)
+    base.py            ConstantCommand, ScriptedCommand, RecordingAutonomy
+    allocation.py      kutu kısıtlı WLS, artık bildirimi, ölü bant (M7)
+    control.py         kademeli PID, Oto İrtifa, Oto Kerteriz (M8)
+    estimator.py       DirectEstimator (doğrudan ölçüm)
+    eskf.py            hata durumlu Kalman filtresi, Solà formülasyonu (M9)
+    nav.py             EskfEstimator — DirectEstimator ile aynı arayüz
+    guidance.py        bakış-mesafeli LOS, çapraz yol, Dubins (M10)
+    stack.py           ControlAutonomy: kestirim→güdüm→kontrol→dağıtım
+  mission/             ← M10-M11
+    field.py           saha geometrisi, Chebyshev kare kararı, histerezis
+    fsm.py             görev durum makinesi + **kilitlenmezlik kanıtı**
+    detection.py       tespit vekili (kamera modeli DEĞİL)
+    autonomy.py        MissionGuidance: fsm + yol takibi + tespit
+    scoring.py         GP/SP, puan dökümü; yörüngeden ölçülür (M11)
   environment/
     environment.py     EnvParams (ρ, g, akıntı, zemin), altitude()
+    seabed.py          düz/eğimli zemin, koni içinde en kısa dönüş (M12)
+    current.py         üniform / kayma profili / gust (M12)
+    cable.py           durağan zincir, analitik katenere yakınsar (M12)
   io/
     logger.py          CSV + meta veri JSON (source, hash, seed, run_id)
-  verify/              ← M5, simülatörün DIŞINDA durur
+    bridge.py          ROS 2 topic + MAVLink eşlemesi, gerçek zamanlı kip (M13)
+  verify/              ← M5+, simülatörün DIŞINDA durur
     reference.py       scipy solve_ivp DOP853 ile çapraz doğrulama
     convergence.py     gözlenen yakınsama mertebesi
     energy.py          güç dengesi, hidrostatik potansiyel, enerji denetimi
     benchmarks.py      7 analitik kapalı form kıyası
     sensitivity.py     Monte Carlo duyarlılık (SIM_SPEC 8.3)
+    linearize.py       denge noktasında sayısal A, B; özdeğerler, marjlar (M8)
+    filter_consistency.py  NEES/NIS χ² tutarlılık testleri (M9)
+    campaign.py        puan dağılımı ve **puan üzerinde** duyarlılık (M11)
     scenarios.py       temsili doğrulama senaryoları
     report.py          docs/VALIDATION.md üretir
 configs/
@@ -164,13 +206,15 @@ configs/
   thrusters/example_thruster.yaml    ÖRNEK VERİ (gerçek ürün değil)
   environments/pool.yaml             ρ=1000, akıntı yok, zemin 3 m
   environments/harbor.yaml           ρ aralıklı, akıntı aralıklı, zemin 8 m
+  sensors/example_suite.yaml         tam sensör takımı (M6b)
+  fields/teknofest_2027.yaml         saha; ölçüler `TBD — şartname` işaretli
 tools/
   submerged_volume_table.py          STL/analitik → V_sub(h), r_b(h) CSV
 examples/
   example_scenario.py                M4 örnek senaryosu + grafik
-tests/                               20 dosya, 252 test
+tests/                               T1-T43 kabul testleri + değişmezlik
 docs/
-  DECISIONS.md                       66 numaralı tasarım kararı
+  DECISIONS.md                       198 numaralı tasarım kararı
   VALIDATION.md                      ÜRETİLİR (python -m uwsim.verify.report)
   HANDOVER.md                        bu dosya
 ```
@@ -248,6 +292,61 @@ olmadığı, Coriolis kapatılınca presesyonun hiç olmamasıyla gösterilir.
 > yapar. Tam 6-DOF'ta 1.5e-16, heave kilitliyken ≈1 W. Enerji denetimi tam
 > 6-DOF koşularla yapılır.
 
+### Aşama 2 ölçümleri (M6-M13)
+
+**Kontrol (M8, gerçek durumla):**
+
+| ölçüm | sonuç |
+|---|---|
+| derinlik basamağı kalıcı hata | 1.1 mm |
+| derinlik aşımı | 2.53 cm |
+| kerteriz kalıcı hata | -0.0403° |
+| kerteriz salınımı | 0.0608° |
+| irtifa kalıcı hata | -1.1 mm (min irtifa 1.977 m) |
+| yan kayma açısı β ölçülen / kapalı form | 20.55° / 20.54° |
+
+**Açık döngü kararsızlık (M8, `verify/linearize.py`):** 0.8 m/s'te baskın
+mod **yön** kararsızlığı, +1.692 1/s, özvektörü `r`, `yaw`, `v` ile
+baskın (pitch modu 0.121 ± 1.644j ile ikinci sırada). Büyüme oranı
+`2.287·u − 0.137` → **kritik hız 0.060 m/s**. Karar 42'nin
+"pitch kararsızlığı" ifadesi bu ölçümle düzeltildi.
+
+**Kestirim (M9, ESKF):** NEES Monte Carlo 12 koşu, ortalama **14.398**,
+χ² bandı [12.062, 18.254] → **tutarlı**. Kanal başına NIS: derinlik
+1.064, DVL 2.979, manyetometre 1.949 — hepsi bandında. Konum RMSE
+0.013 m. Testin boş olmadığı **iki yönde** gösterildi: beyan edilen
+kovaryans 10 kat küçültülünce NEES 146.121 ("iyimser"), 10 kat
+büyütülünce 7.512 ("karamsar").
+
+**Gözlemlenebilirlik (M9, ölçüm):** yaw jiroskop sapması
+**manyetometreyle** gözlemlenebilir, manevrayla değil. σ_bg,z/σ₀:
+0.052 (dururken + mag), 0.052 (süpürme + mag), **0.958** (dururken,
+mag yok), **0.639** (süpürme, mag yok). Roll/pitch sapmaları her
+durumda ~0.05.
+
+**DVL'nin değeri (M9, 180 s):** DVL açıkken yatay RMSE 0.035 m
+(σ 0.729 m); DVL kapalıyken 164.859 m (σ 554.292 m) — 4700 kat.
+
+**Görev (M10, tam 600 s koşu):** görev **397.62 s**'de tamamlandı,
+Kare 1 tespiti 121.0 s, Kare 2 tespiti 253.36 s, bitiş konumu
+(2.5, 0.3, 0.1), **202 s kaldı**. Puan: 100/100 GP,
+SP = 100 × 202/600 = **33.67**.
+
+**Performans (M13):** toplu türev referans türevle 300 durumda
+mutlak **1.42e-14**, bağıl **1.38e-13** farkla örtüşüyor; hız
+0.047 s'ye karşı 5.440 s → **114.9 kat**. Hızlanma yalnızca fiziği
+kapsar (karar 164).
+
+**Kablo (M12):** ayrık zincir analitik katenere **ikinci mertebeden**
+yakınsıyor (50 m kablo, 40 m açıklık, analitik sarkma 13.2719 m):
+n=10 → 7.1e-2 m, 20 → 1.8e-2, 40 → 4.4e-3, 80 → 1.1e-3, 160 → 2.8e-4.
+Eleman boyu yarıya inince hata dörde bölünüyor.
+
+**Örnekleme (karar 195-197):** lognormal örneklerde ölçülen standart
+sapma beyanla örtüşüyor (beyan 10/30/50 → ölçülen 9.98/29.93/49.88) ve
+negatif örnek oranı **%0**; normal dağılımda `sigma_pct = 50` ile
+örneklerin **%2.26**'sı kırpılıyor.
+
 ### Duyarlılık analizi (SIM_SPEC 8.3)
 
 8.3 şu sırayı iddia eder: ağırlık/kaldırma → itici eğrileri → kuadratik
@@ -284,27 +383,57 @@ sönüm (süzülme testi) ölçülmelidir.
 ## 6. Bilinen model sınırları (bilinçli, belgelenmiş)
 
 Bunlar kusur değil, kapsam kararıdır; her biri `docs/DECISIONS.md`'de
-numaralı:
+numaralı. Bu liste **kısaldıkça değil, doğru kaldıkça** değerlidir.
 
-1. **Akıntı üniform ve sabittir** (karar 31). Derinlik profili, dalga
-   kaynaklı yörüngesel hız, türbülans yok. Deniz ortamında koşulduğu için
-   en büyük basitleştirme budur.
-2. **Kablo (`τ_ext`) modellenmemiştir** (SIM_SPEC 11 kapsam dışı). 50 m
-   kablo deniz akıntısında muhtemelen **en büyük bozucudur** ve SIM_SPEC
-   8.3'ün öncelik listesinde hiç yoktur. Bu bir şartname boşluğudur.
-3. **Batmış hacim tablosu φ = θ = 0'da üretilir** (karar 32). Sonuç: model
-   su hattı alanından doğan doğrultma momentini (metasantrik etki)
-   **vermez**. Tam batmış koşullarda (görevin tamamı) etkisi yoktur.
-4. **İtki ilerleme hızından bağımsızdır** (karar 38). Gerçek araçta ileri
-   hızda itki düşer → ileri seyir hızı **iyimser** tahmin edilir.
-5. **Zemin düzdür** (karar); şartname 4.2.1 eğimli/engebeli olabileceğini
-   söyler.
-6. **Örnek araç ileri seyirde pitch'te kararsızdır** (karar 42). Munk
-   momenti `M = (A_w − A_u)·u·w`; örnek dosyadaki dönme sönümü yetersiz.
-   **Fizik doğru, parametreler yetersiz** — kapalı formla doğrulandı.
-   Düzeltilmedi, çünkü bulguyu gizlemek olurdu.
-7. **`example_thruster.yaml` uydurma veridir** — gerçek bir ürünün verisi
-   değil, yalnızca iki yönlü bir iticinin tipik biçimini taklit eder.
+1. **Gürültü büyüklükleri datasheet gerektirir.** Sensör modellerinin
+   **biçimi** doğru, sayıları yer tutucu. Bir modelin biçimi doğru olup
+   büyüklüğü 10 kat yanlış olabilir; bu, kestirim sonuçlarını niteliksel
+   olarak doğru, **niceliksel olarak güvenilmez** yapar.
+2. **Kamera ve görüntü yok.** Tespit vekili bir **zamanlama** modelidir,
+   algılama modeli değildir (karar 149-152). 30 puanlık nesne tespiti
+   simülasyonda temsil edilmiyor.
+3. **Hidrodinamik katsayılar köşegen ve "örnek".** Ek kütle ve sönüm
+   bağlaşımı yok; BEM/CFD türetmesi yapılmadı. M5 ek kütlenin yatay
+   yolda birinci sırada olduğunu ölçtü (SIM_SPEC 8.3 onu 5. sıraya
+   koyuyor) ve mekanizma **kesinleştirilmedi**.
+4. **İtki ilerleme hızından bağımsızdır** (karar 38) → ileri seyir hızı
+   **iyimser**. M7 batarya çökmesini ekledi ama advance ratio etkisini
+   eklemedi.
+5. **Metasantrik etki yok** (karar 32): batmış hacim tablosu φ = θ = 0'da
+   üretiliyor. Tam batmış fazlarda etkisi yok, **yüzeydeki salınım
+   fazları için gerçek bir eksiklik**.
+6. **Dalga modeli yok.** M12'nin kalan parçası; kapsamı zaten "yalnızca
+   yüzeye yakın, doğrusal dalga teorisi" olarak sınırlıydı. Yüzeye çıkış
+   fazlarında GPS fix kesintisi bu yüzden modellenmiyor.
+7. **Kablo modeli durağandır** (karar 184-188). Zincir gerçek kuvvet
+   dengesiyle çözülüyor ve analitik katenere ikinci mertebeden
+   yakınsıyor, ama dinamik kablo (salınım, gerginlik dalgası) yok;
+   teğetsel sürükleme ihmal edildi (~%2).
+8. **Donanım-yazılım etkileşimi yok.** M13 köprü arayüzünü kapattı (ROS 2
+   topic adları, ArduSub MAVLink eşlemesi, gerçek zamanlı kip) ama HIL
+   yapmıyor: gerçek saat kayması, veri yolu doygunluğu, görev süresi
+   aşımı, yazılım çökmesi/yeniden başlaması modellenmiyor.
+9. **Toplu türevin 115 katlık hızlanması yalnızca fiziği kapsar** (karar
+   164). Kapalı döngü (sensör + kestirim + kontrol) vektörize edilmedi;
+   görev kampanyaları tohum başına Python yükünü ödemeye devam ediyor ve
+   onlar için doğru araç süreç düzeyinde paralellik.
+10. **Saha ölçüleri ve puan kalem dağılımı tahmindir.**
+    `configs/fields/teknofest_2027.yaml`'daki her değer ve her puan
+    kalemi `TBD — şartname` ile işaretli; `FieldGeometry.unknown_values()`
+    ve `unknown_scoring_values()` listeyi basıyor (karar 159, 176).
+11. **Örnek araç ileri seyirde yön kararsızdır** (karar 42, M8'de
+    düzeltildi). Baskın mod pitch değil **yön** kararsızlığı: 0.8 m/s'te
+    +1.692 1/s, özvektörü `r`, `yaw`, `v` ile baskın. Büyüme oranı
+    `2.287·u − 0.137`, yani **kritik hız 0.060 m/s**. Fizik doğru,
+    parametreler yetersiz; kontrolcü bunu kapatıyor (`yaw_kp = 4.0` bu
+    ölçümden türetildi) ama **araç açık döngüde kararsız kalıyor**.
+12. **`example_thruster.yaml` uydurma veridir** — gerçek bir ürünün
+    verisi değil, yalnızca iki yönlü bir iticinin tipik biçimini taklit
+    eder.
+13. **Simülasyon en iyi hâlde kendi parametrelerine sadıktır.** Buradaki
+    bütün doğrulama, *modelin kendi içinde tutarlı ve belgeye sadık
+    olduğunu* gösterir — *gerçeği temsil ettiğini* göstermez. İkisini
+    karıştırmak bu projenin yapabileceği en büyük hatadır.
 
 ---
 
@@ -406,81 +535,101 @@ Yeni oturumun tekrar düşmemesi için:
 
 ## 9. Sırada ne var
 
-`SIM_SPEC.md`'nin (Aşama 0-2) kapsamı **bitti**: M0-M5, 252 test. Devamı
-**`SIM_SPEC_2.md`**'de bağlayıcı şartname olarak yazıldı: donanımsız
-yapılabilecek en geniş kapsam, M6-M13 taşları ve T13-T43 kabul testleri.
-Aşağıdaki özet onun yerine geçmez; ayrıntı, gerekçe ve kabul kriterleri
-orada.
+> ### KALDIĞI YER (2026-12-11, oturum yarıda kesildi)
+>
+> **M6-M13 kodu bitti**, T13-T43 kabul testleri yazıldı ve kendi
+> dosyalarında geçiyor. Kararlar 203'e kadar yazıldı.
+>
+> **İki iş yarım:**
+>
+> 1. **Karar 202'nin uygulaması.** `EskfEstimator.extra_sigma` yazıldı ve
+>    dört güncellemeye bağlandı, ama `uwsim/mission/run.py` içinde sensör
+>    dosyasının beyan ettiği sapmalardan **türetilmesi yazılmadı**.
+>    Türetilecek değerler: derinlik `bias_pa/(ρg)` = 50/(1025·9.81) =
+>    0.0050 m ve kol kolu 0.1·sin(pitch) ≈ 0.017 m (karar 203);
+>    manyetometre `‖hard_iron‖` = 390 nT + itici kuplajı ~80 nT;
+>    DVL `beam_dropout` ve gecikme payı. Sonra görev koşusu
+>    tekrarlanacak: `python -c "from uwsim.mission.run import
+>    run_mission; print(run_mission().summary())"` (~88 s).
+> 2. **Tam test koşusu hiç tamamlanmadı.** Kontrol D ve E başlatıldı ama
+>    ikisi de bayatladığı için durduruldu. Son tam koşu M9 öncesine ait
+>    (414 test). Yapılacak: `python -m pytest -q --no-header -rs`
+>    (~20-25 dk).
+>
+> **Üretim görev yolunun o anki ölçümü (düzeltme öncesi):** görev
+> **iptale gidiyor** -- 178. saniyede saha sınırı dışına çıkıyor, puan
+> 30/100, red oranları DVL %85 / derinlik %30 / manyetometre %26. Bu
+> kusur **testlerde görünmüyor**, çünkü testler kendi tutarlı sensör
+> takımını elle kuruyor (ve orada görev 397 s'de 100/100 ile
+> tamamlanıyor). Üretim yolu `configs/sensors/example_suite.yaml`'ı
+> okuyor ve o dosya kompanze edilmeyen sapmalar beyan ediyor.
+>
+> Kusurun kendisi değerli bir sonuç: **beyan edilen sapmalarla bu görev
+> tamamlanamıyor.** Düzeltme sapmayı R'ye taşımaktır, ama o da tam çözüm
+> değil (karar 202).
 
-### Mimari önkoşul (her şeyin önünde)
 
-**M6a — ayrık zaman omurgası.** Mevcut döngü sürekli zamanlıdır ve komut
-kancası `derivative()` içinden, RK4 adımı başına **4 kez**, ara durumlarla
-çağrılır. Bir otonomi yığını bunun üstüne oturamaz: kontrolcü durum taşır
-(integral, filtre, görev durum makinesi), çıkışını periyot boyunca tutmalıdır
-(ZOH), ve **gerçek durumu görmemelidir**. Gürültü de türevin içine giremez
-(RK4 dört değerlendirme yapar; determinizm `dt`'ye bağlanır ve DOP853 çapraz
-doğrulaması anlamsızlaşır). Çözüm iki oranlı döngü: dış döngü kontrol
-periyodunda sensör->kestirim->güdüm->kontrol->dağıtım, iç döngü `dt` adımlı
-RK4; `derivative()` **saf kalır**. Ayrıntı: `SIM_SPEC_2.md` Bölüm 1.
+`SIM_SPEC.md` (Aşama 0-2) ve `SIM_SPEC_2.md` (Aşama 2, M6-M13)
+kapsamlarının **ikisi de bitti**. Donanım gerektirmeyen her şey yapıldı;
+kalan her iş ya donanım ya da gerçek veri istiyor.
 
-### Taşlar ve kritik yol
+### Taşların durumu
 
-| Taş | Kapsam | Boyut |
-|---|---|---|
-| **M6a** | Ayrık zaman omurgası, `MeasurementBus`, ZOH, RNG disiplini, sinyal kanalları, sınır/sağlık denetimi | orta |
-| **M6b** | Sensörler: IMU, derinlik, altimetre, DVL, GPS, manyetometre | büyük |
-| **M7** | Ölü bant/doyma/kuantizasyon, batarya modeli (gerilim çökmesi), kısıtlı ters dağıtım | orta |
-| **M8** | Kontrol (gerçek durumla): **Oto İrtifa**, **Oto Kerteriz**, derinlik, hız, roll/pitch; `verify/linearize.py` | büyük |
-| **M9** | ESKF + NEES/NIS tutarlılık + ölü hesap sürüklenmesi | büyük |
-| **M9b** | Kontrolü kestirime bağla | küçük |
-| **M10** | Güdüm + görev durum makinesi + saha + tespit vekili | orta |
-| **M13** | Performans (topluluk vektörizasyonu), paralel koşu, gerçek zamanlı kip + köprü arayüzü | orta |
-| **M11** | Puanlama + Monte Carlo kampanyası + puan üzerinde Sobol | orta |
-| **M12** | Kablo, akıntı profili, eğimli zemin, dalga | büyük |
+| Taş | Kapsam | Kabul | Durum |
+|---|---|---|---|
+| M6a | Ayrık zaman omurgası, `MeasurementBus`, ZOH, RNG disiplini | T13, T14, T16 | tamam |
+| M6b | Sensörler: IMU, derinlik, altimetre, DVL, GPS, manyetometre, AHRS | T15, T17, T18 | tamam |
+| M7 | Ölü bant/doyma/kuantizasyon, batarya, kısıtlı ters dağıtım | T19-T22 | tamam |
+| M8 | Kontrol: Oto İrtifa, Oto Kerteriz, derinlik, hız, roll/pitch; `verify/linearize.py` | T23-T28 | tamam |
+| M9 | ESKF + NEES/NIS + ölü hesap sürüklenmesi | T29-T31 | tamam |
+| M9b | Kontrolü kestirime bağla | T32 | tamam |
+| M10 | Güdüm + görev durum makinesi + saha + tespit vekili | T33-T35 | tamam |
+| M11 | Puanlama + Monte Carlo kampanyası + puan üzerinde duyarlılık | T36-T38 | tamam |
+| M12 | Kablo, akıntı profili, eğimli zemin | T39-T41 | tamam |
+| M13 | Toplu türev, paralel koşu, gerçek zamanlı kip + köprü arayüzü | T42, T43 | tamam |
 
-**Kritik yol:** M6a -> M6b -> M9 -> M9b -> M10 -> M11. M7 -> M8 kolu M6b ile
-paralel yürür (M8 gerçek durumla çalıştığı için sensörleri beklemez).
-**M13, M11'den önce bitmelidir:** ölçülen hız gerçek zamanın 2.85 katı
-(dt=1 ms, 8 itici, tam 6-DOF, tek çekirdek, ~2850 adım/s), yani 200 örneklik
-tam görev kampanyası ~12 saat sürer ve M11 pratikte kullanılamaz.
+**M12'nin dalga parçası yapılmadı** (kapsamı zaten "yalnızca yüzeye
+yakın, doğrusal dalga teorisi" olarak sınırlıydı) ve metasantrik etki
+yok olduğu için yüzeydeki salınım fazları hâlâ temsil edilmiyor
+(§6, karar 32).
 
-### İki bulgunun doğrudan devamı
+### Sırada: donanım ve gerçek veri
 
-* **M5'in duyarlılık bulgusu bir tasarım şartına dönüşür.** Derinlik
-  sapmasının σ'sının %99'u ağırlık/kaldırmadan geliyor ve net kuvvetin
-  (≈ -2 N) işareti bile belirsiz (hacimde %3 -> B'de ±6.8 N). M8'de net
-  kaldırma **çevrimiçi kestirilir** ve kalıcı derinlik hatasının bandın her
-  yerinde sıfıra gittiği T28 ile sınanır.
-* **Karar 42'deki pitch kararsızlığı analitik olarak teyit edilir.** M8'in
-  `verify/linearize.py`'si denge noktasında sayısal Jacobian'dan A, B
-  üretir; özdeğerler kararsızlığı gösterir, kazançlar deneme yanılma yerine
-  marjla ayarlanır (T26).
+Bundan sonraki her adım ölçüm istiyor:
 
-### Donanım/veri gerektirenler (değişmedi)
+1. **Datasheet gürültüleri.** Sensör modellerinin **biçimi** doğru,
+   sayıları yer tutucu. Gerçek IMU/DVL/basınç datasheet'leri girildiğinde
+   kestirim sonuçları niceliksel olarak güvenilir hale gelir. Şu an
+   niteliksel olarak doğru, niceliksel olarak değil.
+2. **İtki eğrisi ölçümü.** Mevcut eğri örnek; gerçek pervane-motor
+   kombinasyonunun havuzda ölçülmesi gerekiyor. İlerleme hızı etkisi
+   (advance ratio) de modellenmedi (karar 38), bu yüzden ileri seyir
+   hızı **iyimser**.
+3. **Hidrodinamik katsayılar.** Köşegen ve "örnek". M5 ek kütlenin yatay
+   yolda birinci sırada olduğunu ölçtü (SIM_SPEC 8.3 onu 5. sıraya
+   koyuyor) ve mekanizma kesinleştirilmedi. BEM/CFD ya da havuz testi.
+4. **Saha ölçüleri.** `configs/fields/teknofest_2027.yaml`'daki her
+   `TBD — şartname` işareti şartname açıklandığında güncellenecek;
+   `FieldGeometry.unknown_values()` listeyi basıyor.
+5. **Puan kalem dağılımı.** Toplam şartnameden (100 GP, maç başına 220),
+   kalem dağılımı görev tarifinden **çıkarım** ve `TBD` işaretli
+   (karar 176).
+6. **HIL.** M13 köprü arayüzünü kapattı (ROS 2 topic adları, ArduSub
+   MAVLink eşlemesi, gerçek zamanlı kip) ama donanım-yazılım etkileşimi
+   hâlâ modellenmiyor: gerçek saat kayması, veri yolu doygunluğu,
+   yazılım çökmesi/yeniden başlaması.
+7. **Kamera ve algılama.** Tespit vekili bir **zamanlama** modelidir,
+   algılama modeli değildir. 30 puanlık nesne tespiti simülasyonda
+   temsil edilmiyor ve edilemez (karar 149-152).
 
-* **Gerçek parametreler.** `configs/vehicles/example_auv.yaml` SIM_SPEC
-  7.4'ten gelen örnek değerlerdir. Gerçekleri CAD kütle özellikleri, suda
-  asılı tartım, üretici itki verisi ve süzülme testinden gelecek
-  (SIM_SPEC 8.1). **Duyarlılık analizi diyor ki: önce hacim ve ağırlık
-  merkezi.**
-* **İtici eğrisi.** Üreticinin PWM-itki-voltaj verisi + yük hücresi tezgâh
-  testi.
-* **Sensör gürültü büyüklükleri.** Datasheet gerektirir; `SIM_SPEC_2.md`
-  yapıyı kurar, sayılar `source: "YER TUTUCU"` ile girilir.
-* **Havuz/deniz doğrulaması.** Simülasyon en iyi hâlde kendi
-  parametrelerine sadıktır; gerçeğe uygunluğu ancak ölçümle doğrulanır.
+### Küçük işler (herhangi bir zamanda)
 
-### Küçük işler
-
-* **Lognormal örnekleme** (karar 66). `sigma_pct: 50` taşıyan sönüm
-  parametrelerinde normal dağılımdan çekilen örneklerin ~%2.3'ü negatife
-  düşüyor ve pozitiflik tabanına kırpılıyor; bu sonucu az miktarda yanlı
-  yapar. `sampling.py`'ye parametre başına
-  `distribution: normal | lognormal | uniform` eklenmeli.
-* Parquet çıktısı (ertelendi, karar 23) — kampanya çıktıları büyüyünce.
-
----
+* **Lognormal örnekleme** (karar 66): `sigma_pct: 50` taşıyan sönüm
+  parametrelerinde normalden çekilen örneklerin ~%2.3'ü negatife düşüp
+  kırpılıyor ve sonucu az miktarda yanlı yapıyor.
+* **Parquet çıktısı** (karar 23): kampanya çıktıları büyüyünce.
+* **Dalga modeli** (M12'nin kalan parçası): yüzeye çıkış fazları ve GPS
+  fix kesintisi için yörüngesel hız.
 
 ## 10. Bu oturumda bulunup düzeltilen gerçek kusurlar
 
@@ -528,6 +677,51 @@ Yeni oturum bunların tekrar etmediğini varsayabilir; hepsi teste bağlandı.
 14. "Duyarlılık sıralaması zaman ufkuna bağlı" bulgusu 3-4 örneklik
     gürültüydü; 8 örnekle her iki ufukta da ağırlık/kaldırma birinci.
     Karar 53'te geri alındı.
+
+---
+
+### Aşama 2'de (M6-M13) bulunan gerçek kusurlar
+
+**Kendi kodunda:**
+
+* **Manyetometre birim tuzağı.** `field_ned()` **nanotesla** döndürüyor
+  (|m| = 47000) ama gürültü yoğunluğu tesla gibi yapılandırılmıştı; σ/|m|
+  ≈ 1e-11 oldu ve güncelleme **sert kısıt** gibi davranıp kovaryansı tekil
+  yaptı. NEES 6.4e8'e sıçradı. **ESKF doğruydu, NEES işini yaptı.** Çözüm
+  yapılandırma düzeltmesi **değil**, kod düzeyinde bir muhafaza:
+  `update_magnetometer` artık σ/|m| < 1e-5 ise reddediyor (karar 128).
+* **Varış puanı t = 0'da veriliyordu.** Sahanın varış noktası kalkış
+  noktasıyla aynı (0, 0) olduğu için 150 saniyelik bir koşu Kare 2'ye hiç
+  gitmeden 30 puanlık varış kalemini alıyordu. Ölçüt yörüngeden okunacak
+  şekilde yeniden yazıldı: araç varış yarıçapından **çıkmış** olmalı
+  (karar 175).
+* **Dubins LSL/RSR formülleri ters işaretliydi.** "Yol ≥ düz çizgi"
+  denetimi yanlış formüllerle de geçiyordu; kusuru **yalnızca uç nokta
+  denetimi** yakaladı (karar 144).
+* **Eğimli zeminde koni mesafesi taramalıydı** ve kapalı formdan 1.7e-4
+  bağıl farkla ayrılıyordu; o fark "eğim sıfırlanınca düz zemine birebir
+  indirgenir" iddiasını bozuyordu. Kapalı formla değiştirildi (karar 190).
+* **Lognormal σ formülü medyan-göreli yayılımı veriyordu.** Beyan edilen
+  σ = 50 iken ölçülen 55.98 çıkıyordu: beyan edilen belirsizlik %12 fazla
+  uygulanıyordu (karar 197).
+* **Batarya-itki cebirsel döngüsü** açıkça çözülünce salınıyordu; batarya
+  otonomiden alınıp `BatteryPlant` olarak fizik tarafına taşındı.
+* **Pitch'te ±9.4° limit çevrimi:** türev filtresinin faz gecikmesi.
+  Çözüm türev filtresini iyileştirmek değil, **ölçülen jiroskop hızını**
+  kullanmak oldu.
+
+**Kendi testlerinde (kod doğruydu):**
+
+* Döndürülmüş karenin köşesinin 45° yönünde olduğunu varsaydım; 45°
+  döndürülmüş karede köşe **NED eksenleri üzerindedir**.
+* `std_relative_error(2)` 1.0 değil 1/√2; n = 8 ±%37.8 değil **±%26.7**.
+* Histerezis "çıtırtıyı sıfırlar" diye yazdım; histerezis geçişi 2.5σ'ya
+  itiyor (%0.6 olasılık), sıfırlamıyor.
+
+**Süreç kusuru:** bir düzenleme betiği üçüncü doğrulamasında (ruff'ın
+satırları birleştirmesi yüzünden) başarısız oldu, **hiçbir şey yazılmadı**
+ve bayat bir koşu izlendi. Artık her betik doğrulaması hangi metni kaç kez
+bulduğunu basıyor.
 
 ---
 

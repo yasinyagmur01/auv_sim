@@ -649,3 +649,29 @@ def test_search_pattern_covers_the_square(field_geometry):
     assert gaps.max() <= MissionProfile().lane_spacing + 1e-6
     half = square.size / 2.0 - 0.5
     assert lanes[0] == pytest.approx(-half) and lanes[-1] == pytest.approx(half)
+
+
+def test_the_full_mission_scores_every_item(mission_run):
+    """Tam görev bütün puan kalemlerini alır ve SP kalan süreyle ölçülür.
+
+    Puanlama yörüngeden okunur, durum makinesinin iddiasından değil:
+    "Kare 1 tamamlandı" demek yüzeye kare **içinde** çıkıldığı anlamına
+    gelmez. Ölçüm: GP 100/100, varış t = 397.6 s, kalan 202 s,
+    SP = 100 × 202/600 = 33.7.
+    """
+    from uwsim.mission.scoring import TOTAL_GP, score_run
+
+    result, guidance = mission_run
+    card = score_run(result, guidance)
+    assert card.gp == pytest.approx(TOTAL_GP), f"eksik kalemler: {card.missing()}\n{card.summary()}"
+    assert card.completed
+    assert not card.aborted
+    assert card.t_finish is not None and 300.0 < card.t_finish < 600.0
+    assert card.sp == pytest.approx(100.0 * card.remaining / 600.0)
+    # Yüzeye çıkışlar kare **içinde** olmuş olmalı; döküm zamanları taşır.
+    assert "kare1_yuzey_t" in card.detail and "kare2_yuzey_t" in card.detail
+    assert card.detail["kare1_yuzey_t"] < card.detail["kare2_yuzey_t"]
+    # Varış, Kare 2'den **sonra**.
+    assert card.detail["varis_t"] > card.detail["kare2_yuzey_t"]
+    # Araç varış yarıçapından çıkmış olmalı (yoksa puan t = 0'da verilir).
+    assert card.detail["ayrilis_t"] < card.detail["varis_t"]

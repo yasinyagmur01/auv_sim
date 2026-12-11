@@ -145,3 +145,135 @@ def test_positive_parameters_are_clipped_and_logged(caplog):
         xs = np.array([sample_value(p, rng) for _ in range(500)])
     assert (xs > 0).all(), "kırpma yapılmadı"
     assert any("kırp" in r.message.lower() or "clip" in r.message.lower() for r in caplog.records)
+
+
+# --- lognormal örnekleme (SIM_SPEC_2 §5.4, karar 66) -------------------------
+
+
+def test_lognormal_keeps_the_declared_sigma():
+    """Lognormal örneklerin standart sapması **beyan edilen** σ'dır.
+
+    İlk yazımda yaygın formül `σ_log = √(ln(1 + r²))` kullanıldı; o
+    formül yayılımı medyana göre verir, gerçek standart sapmaya göre
+    değil. Ölçüm: `sigma_pct = 50` beyan edilen bir parametrede örnek
+    standart sapması 55.98 çıkıyordu -- beyan edilen belirsizlik %12
+    fazla uygulanıyordu. Doğru çözüm `v² − v = r²`, yani
+    `v = (1 + √(1+4r²))/2` ve `σ_log = √(ln v)`.
+    """
+    from uwsim.params.sampling import sample_value
+
+    for pct in (10.0, 30.0, 50.0):
+        param = load_param(
+            "damping.linear_diag",
+            {
+                "value": 100.0,
+                "unit": "kg/s",
+                "source": "test",
+                "sigma_pct": pct,
+                "distribution": "lognormal",
+            },
+            expected=None,
+        )
+        assert param.distribution == "lognormal"
+        rng = make_rng(7)
+        draws = np.array([sample_value(param, rng) for _ in range(40_000)])
+        assert np.median(draws) == pytest.approx(100.0, rel=0.02)
+        assert draws.std() == pytest.approx(pct, rel=0.05)
+        assert np.all(draws > 0.0), "lognormal negatif örnek üretti"
+
+
+def test_lognormal_removes_the_clipping_bias():
+    """`sigma_pct = 50`'de normal dağılım örneklerin %2.3'ünü kırpıyor.
+
+    Karar 66'nın gerekçesi: kırpma dağılımı yanlı yapıyor. Lognormal'de
+    örnekler yapısal olarak pozitif ve kırpma hiç devreye girmiyor.
+    Test iki yolu aynı σ ile karşılaştırıyor.
+    """
+    from uwsim.params.sampling import sample_value
+
+    def draw(distribution: str) -> np.ndarray:
+        param = load_param(
+            "damping.linear_diag",
+            {
+                "value": 100.0,
+                "unit": "kg/s",
+                "source": "test",
+                "sigma_pct": 50.0,
+                "distribution": distribution,
+            },
+            expected=None,
+        )
+        rng = make_rng(3)
+        return np.array([sample_value(param, rng) for _ in range(40_000)])
+
+    normal = draw("normal")
+    lognormal = draw("lognormal")
+    # Normal yolda kırpma tabanına oturan örnekler var (1e-6 x nominal).
+    floor = 1e-6 * 100.0
+    clipped = int(np.count_nonzero(normal <= floor * 1.000001))
+    assert clipped > 0.01 * normal.size, f"normalde kırpma beklenirdi, {clipped} bulundu"
+    assert not np.any(lognormal <= floor * 10.0), "lognormalde kırpma devreye girdi"
+    # Kırpma normalin ortalamasını nominalin üstüne iter.
+    assert normal.mean() > 100.0
+
+
+def test_lognormal_is_deterministic_and_defaults_to_normal():
+    """Dağılım seçimi determinizmi bozmaz; varsayılan `normal`."""
+    from uwsim.params.sampling import sample_value
+
+    raw = {"value": 50.0, "unit": "kg/s", "source": "test", "sigma_pct": 20.0}
+    default = load_param("damping.linear_diag", dict(raw), expected=None)
+    assert default.distribution == "normal"
+
+    lognormal = load_param(
+        "damping.linear_diag", {**raw, "distribution": "lognormal"}, expected=None
+    )
+    a = [sample_value(lognormal, make_rng(11)) for _ in range(5)]
+    b = [sample_value(lognormal, make_rng(11)) for _ in range(5)]
+    assert a == b
+    # Büyük/küçük harf ve boşluk tolere edilir.
+    assert (
+        load_param(
+            "damping.linear_diag", {**raw, "distribution": " LogNormal "}, expected=None
+        ).distribution
+        == "lognormal"
+    )
+
+
+def test_an_unknown_distribution_is_refused():
+    """Tanınmayan dağılım adı **hata verir**, sessizce normale düşmez."""
+    from uwsim.params.schema import ParamError
+
+    raw = {"value": 50.0, "unit": "kg/s", "source": "test", "sigma_pct": 20.0}
+    with pytest.raises(ParamError, match="tanınmayan dağılım"):
+        load_param("damping.linear_diag", {**raw, "distribution": "gamma"}, expected=None)
+
+
+def test_lognormal_refuses_a_nonpositive_nominal_or_a_range():
+    """Lognormal yalnızca kesin pozitif nominal için tanımlı; `range` ile olmaz."""
+    from uwsim.params.schema import ParamError
+
+    with pytest.raises(ParamError, match="kesin pozitif"):
+        load_param(
+            "damping.linear_diag",
+            {
+                "value": 0.0,
+                "unit": "kg/s",
+                "source": "test",
+                "sigma_pct": 20.0,
+                "distribution": "lognormal",
+            },
+            expected=None,
+        )
+    with pytest.raises(ParamError, match="range"):
+        load_param(
+            "damping.linear_diag",
+            {
+                "value": 10.0,
+                "unit": "kg/s",
+                "source": "test",
+                "range": [1.0, 20.0],
+                "distribution": "lognormal",
+            },
+            expected=None,
+        )

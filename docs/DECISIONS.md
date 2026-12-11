@@ -937,3 +937,212 @@ tek satırla kayıt altına alınır. En yeni kayıt en altta.
 173. **Köprü bildiriminin her satırı `source: "sim"` taşır** (şartname
      madde 7.3.1, 7.3.2.3). Asıl savunma `uwsim`i yarışma yazılımına hiç
      sokmamaktır; bu etiket yanlışlıkla karışmayı **görünür** yapar.
+
+## M11 — puanlama ve Monte Carlo kampanyası
+
+174. **Puan koşudan ölçülür, durum makinesinin iddiasından değil.**
+     Durum makinesi "Kare 1 tamamlandı" diyebilir ama yüzeye kare
+     **dışında** çıkmış olabilir. `score_run` yörüngeye bakıyor: o
+     karenin içindeyken yüzeye çıkılmış mı.
+
+175. **Varış puanı dönüşe verilir, başlangıçta bulunmaya değil.** Saha
+     konfigürasyonunda varış noktası kalkış noktasıyla aynı (0, 0)
+     olduğu için araç `t = 0`'da zaten varış yarıçapında ve yüzeyde:
+     ilk yazımda 150 saniyelik bir koşu Kare 2'ye hiç gitmeden varış
+     puanını (30 puan, en büyük tek kalem) alıyordu. Ölçüt tamamen
+     yörüngeden okunuyor: araç varış yarıçapından **çıkmış** olmak
+     zorunda, sonra geri dönmeli. Durum makinesinin fazına bakmak daha
+     kolaydı ama "tamamlandı" iddiası puanlamanın girdisi olmamalı.
+
+176. **Puan dağılımı bir çıkarımdır, alıntı değil.** Şartname toplamı
+     (100 GP, maç başına 220) veriyor; hangi kalemin hangi puanı aldığı
+     HANDOVER §1'deki görev tarifinden çıkarıldı ve her kalem
+     `TBD — şartname` ile işaretli. İşaretlemezsek çıkarım ölçüm gibi
+     rapora girer (karar 159'un puanlama karşılığı).
+
+177. **Kalan süre negatifse sıfıra kırpılır.** Kırpmamak negatif puan
+     üretirdi ve bu şartnamede yok. Bonus süre çarpanına tabi değil:
+     çarpan yalnızca GP'ye uygulanıyor.
+
+178. **Kampanyanın asıl çıktısı kalem kazanma oranları.** "Ortalama 42
+     puan" bilgisi hangi kalemin kaçırıldığını söylemez; o yüzden
+     dağılım her kalemin oranını ayrıca raporluyor. Hangi parametrenin
+     hangi kalemi düşürdüğü ancak böyle görünür.
+
+179. **Görev koşumu kampanyaya enjekte edilir.** `run_score_campaign`
+     bir `runner` çağrılabiliri alıyor; kampanya modülü simülatörü,
+     sensörleri ya da otonomiyi bilmiyor. Böylece aynı kampanya kodu
+     hem gerçek koşuyla hem de sentetik bir koşucuyla sınanabiliyor --
+     gerçek görev koşusu ~80 saniye duvar saati, 32 örneklik bir
+     kampanya testte 40 dakika sürerdi. Gerçek koşucuyla uçtan uca
+     bağlantı ayrı bir testle (tek koşu, kısaltılmış süre) sabitlendi.
+
+180. **Parametre örneklemesi koşu tohumundan ayrı tutulur.** İkisini
+     aynı tohuma bağlamak, koşu tohumunu değiştirmeden aynı parametre
+     örneğini tekrar kullanmayı imkânsız yapardı.
+
+181. **Puan eşiklidir ve bu onu yörünge metriklerinden niteliksel
+     olarak ayırır.** M5'in duyarlılığı yörünge üzerindeydi (yol,
+     derinlik sapması). Bir parametre yörüngeyi çok değiştirip puanı
+     hiç değiştirmeyebilir (araç yine kareye varır) ya da tersine,
+     küçük bir etkisi eşiği geçirip 20 puan kaybettirebilir. Kesikli
+     etki korelasyonda görünmez ama aralıkta görünür; o yüzden σ,
+     aralık ve korelasyon **birlikte** raporlanıyor.
+
+182. **Sıralama, `1/√(2(n−1))` hatasının içinde ayırt edilemiyorsa öyle
+     söylenir.** `ranking_is_resolvable` iki σ'nın bu hatadan az
+     ayrıştığını görürse rapor o satıra "sıradakiyle ayırt edilemez"
+     yazıyor. Karar 53'te bir bulgu bu sayı basılmadığı için
+     yanlışlıkla kaydedilip geri alındı. n = 32 ile hata ±%12.7,
+     n = 8 ile ±%26.7; ikinci sayıyla hiçbir sıralama savunulamaz ve
+     kampanya bunu kendi raporuna not olarak basıyor.
+
+183. **Boş dağılım NaN döner, sıfır değil.** Sıfır "puan alınmadı"
+     demektir; hiç koşu olmaması başka bir şeydir.
+
+## M12 — bozucular ve ortam derinliği
+
+184. **Kablo çözücüsü analitik katenere *oturtma* değil, ayrık kuvvet
+     dengesidir.** Gerilim özyinelemesi `T_{i+1} = T_i − f_i` uçtan uca
+     yürütülüyor; düğüm yönleri gerilim yönünden çıkıyor (ip moment
+     taşımaz, gerilim eksene teğet). İki bilinmeyen (`T_0` vektörü) iki
+     uç nokta kısıtıyla Newton'la çözülüyor. Katener formülü kuruluma
+     **hiç girmiyor**, yalnızca karşılaştırmada çıkıyor; yoksa T39
+     döngüsel olurdu.
+
+185. **Yakınsama ikinci mertebeden ve test mertebeyi de sınıyor.**
+     Ölçüm (50 m kablo, 40 m açıklık, analitik sarkma 13.2719 m):
+     n = 10 -> 7.1e-2 m, 20 -> 1.8e-2, 40 -> 4.4e-3, 80 -> 1.1e-3,
+     160 -> 2.8e-4. Eleman boyu yarıya inince hata **dörde** bölünüyor.
+     Yalnızca "yakınsıyor" demek yetmez: birinci mertebe bir
+     ayrıklaştırma hatasına, üçüncü mertebe şans eseri bir iptale
+     işaret ederdi.
+
+186. **Katenerde `w` batmış ağırlıktır, havadaki değil.** 8 mm çaplı,
+     0.09 kg/m kablo havada 0.883 N/m, suda 0.378 N/m -- 2.3 kat fark.
+     Karıştırmak gerilimi ve sarkmayı aynı oranda yanlış verir.
+
+187. **Kablo boyu açıklıktan kısaysa gergin çözüm yok ve bu bildirilir.**
+     Gevşek bir kabloyu gergin gibi çözmek sessizce yanlış bir gerilim
+     üretirdi.
+
+188. **Sürükleme yalnızca eksene dik bileşene uygulanır.** Teğetsel
+     sürükleme silindirde yaklaşık %2; ihmal edildi ve modelin yazılı
+     sınırı oldu. Dinamik kablo (dalga, salınım, gerginlik dalgası)
+     modellenmiyor: bu **durağan** bir modeldir.
+
+189. **Kablo `ForceSource` olarak takılır**, çekirdekte tek satır
+     değiştirmeden (`tests/test_extensibility.py` sözleşmesi) ve kuvvet
+     dökümünde kendi adıyla görünür. Toplu yol onu reddediyor (karar
+     165): sessizce düşürmek, kablolu bir kampanyayı kablosuz koşup
+     sonucu kablolu diye raporlamak olurdu.
+
+190. **Eğimli zemin için koni mesafesi de kapalı formla çözülür.**
+     `r = h_dik / cos(max(φ − α, 0))`, `φ` eksen ile zemin normali
+     arasındaki açı. Taban sınıfının **taramalı** uygulaması bir
+     yaklaşımdır ve bu kapalı formdan 1.7e-4 bağıl farkla ayrılıyordu;
+     o fark eğimi sıfırlayınca düz zemine **birebir** indirgeme
+     iddiasını bozuyordu (T40 bunu yakaladı). Girintili (çok değerli)
+     zeminler için tarama hâlâ doğru araç; düzlem için değil.
+
+191. **Eğimli zeminde en yakın nokta dikey altta değildir.** 0.3 eğimde
+     (16.7°) 10 m dikey mesafe, 15° yarı açılı huzmeyle 9.578 m
+     okunuyor -- tam olarak `h/√(1+s²)`. Dikey mesafeyi okumak irtifayı
+     sistematik olarak **fazla** gösterir ve Oto İrtifa'yı zemine
+     yaklaştırır.
+
+192. **Akıntı profili `env.extra`da taşınır ve yokluğunda eski yol
+     çalışır.** Yeni bir dal değil, **aynı** dal: `current_at` profil
+     yoksa `env.current_n`'i kopyalamadan döndürüyor, yani akıntısız
+     koşular tek bir ek işlem bile ödemiyor. T41 iki yolun kuvvet
+     dökümünü ve yörüngesini `array_equal` ile karşılaştırıyor.
+
+193. **Gust çarpımsaldır, toplamsal değil.** Akıntı yön değiştirmeden
+     şiddet değiştirir; toplamsal bir gust **sıfır akıntıda bile**
+     akıntı üretirdi. Genlik [0, 1) ile sınırlı: 1 ve üstü akıntıyı
+     ters çevirir.
+
+194. **Kayma profilinde ekstrapolasyon yok.** Tablo dışında uçlara
+     kırpılıyor -- M3'ün batmış hacim tablosunda da reddedilen şey
+     (karar 30'un karşılığı).
+
+## Küçük işler
+
+195. **Lognormal örnekleme eklendi** (`distribution: normal | lognormal |
+     uniform`), karar 66'nın kapanışı. `sigma_pct: 50` taşıyan sönüm
+     parametrelerinde normalden çekilen örneklerin **%2.26'sı** negatife
+     düşüp kırpılıyordu; kırpma dağılımı yanlı yapıyor ve ortalamayı
+     nominalin üstüne itiyor. Lognormal'de örnekler yapısal olarak
+     pozitif ve kırpma hiç devreye girmiyor.
+
+196. **Lognormal'de medyan nominalde tutulur, ortalama değil.**
+     Ortalamayı nominalde tutmak medyanı aşağı kaydırırdı; parametrenin
+     "nominal değeri" tipik değer anlamında kullanıldığı için medyan
+     doğru olan.
+
+197. **Lognormal σ formülü düzeltildi.** İlk yazımda yaygın olarak
+     görülen `σ_log = √(ln(1 + r²))` kullanıldı; o formül yayılımı
+     **medyana** göre verir, gerçek standart sapmaya göre değil. Ölçüm:
+     `sigma_pct = 50` beyan edilen bir parametrede örnek standart
+     sapması 55.98 çıkıyordu, yani beyan edilen belirsizlik %12 fazla
+     uygulanıyordu. Doğru çözüm `std/medyan = √(v² − v)` denkleminden
+     `v = (1 + √(1+4r²))/2`, `σ_log = √(ln v)`; ölçülen std artık
+     beyanla örtüşüyor (10 -> 9.98, 30 -> 29.93, 50 -> 49.88). Beyan ile
+     uygulanan arasındaki sessiz fark, bu projenin kabul etmediği şey.
+
+198. **Tanınmayan dağılım adı hata verir**, sessizce normale düşmez.
+     Lognormal `range` ile birlikte kullanılamaz (biri düzgün dağılım
+     sınırı, öteki sigma tabanlı) ve nominali kesin pozitif olmayan
+     parametrede tanımsızdır.
+
+## Açık işler (kaldığı yer)
+
+199. **Filtre konfigürasyonu sensör dosyasından türetilir**
+     (`eskf_config_from_sensors`). İki yerde ayrı ayrı yazılan bir sayı
+     zamanla ayrışır ve ayrıştığı an filtre sessizce tutarsız olur; T29
+     tam bunu sınıyor. Başlangıç kovaryansı (`p0_*`) sensörden
+     **okunamaz**: o, ilk konumun ne kadar iyi bilindiğine dair bir
+     iddiadır ve koşuyu kuran kişiye aittir.
+
+200. **DVL'nin kol kolu filtreye bağlanmak zorunda.** Sensör gövde
+     merkezinde değilse ölçtüğü hız `v_b + ω × r_dvl`. Dosyada beyan
+     edilen 0.15 m, 0.8 rad/s dönüşte 0.12 m/s fark yapıyor ve ölçüm
+     σ'sı 0.0098 m/s olduğu için bu **12σ** demek. Üretim koşusunda bu
+     bağlanmamıştı. Bağlandıktan sonra red oranı %85.8'den %84.9'a
+     indi: **kol kolu tek başına ana neden değil** (bkz. karar 202).
+
+201. **Kapıda reddedilen güncelleme sayısı raporlanır**
+     (`nav.n_rejected`). Her DVL güncellemesini reddeden bir filtre,
+     kanallarda DVL'si hiç olmayan bir filtreyle **birebir aynı**
+     görünüyordu. Sayaç olmadan kusur sessiz kalıyor; bu kusur zaten
+     yalnızca elle enstrümantasyonla bulundu.
+
+202. **Beyan edilmiş ama kompanze edilmeyen sistematik hata ölçüm
+     kovaryansına girer** (`extra_sigma`, `σ_eff = √(σ_beyaz² + σ_ek²)`).
+     Sensör dosyası 300 nT hard-iron, 50 Pa derinlik sapması ve itici
+     akımı kuplajı beyan ederken filtreye "manyetometre 6.7 nT'ye kadar
+     iyi" demek, beyan ile uygulanan arasında bir ayrışmadır -- karar
+     128'deki birim tuzağıyla aynı aile. Sapma baskın bir artık NIS
+     kapısını aşar, kapı reddeder, reddetme sürüklenmeyi büyütür ve
+     filtre kilitlenir. **Ölçüm (üretim yolu, 600 s):** red oranı DVL
+     %85, derinlik %30, manyetometre %26; yatay konum hatası 210
+     saniyede 104 m; görev 178. saniyede saha sınırı dışına çıkıp
+     iptale gidiyor; puan 30/100.
+
+     Bu bir iyileştirme değil **dürüstlük düzeltmesidir ve tam çözüm de
+     değildir**: sapmayı beyaz gürültü gibi saymak kısa vadede iyimser
+     (sapma ilintili, gürültü değil), uzun vadede karamsar (sapma
+     kestirilebilirdi). Doğru çözüm sapmaları duruma eklemek; o filtreyi
+     büyütür ve ayrı bir iştir.
+
+     **DURUM: yarım.** `EskfEstimator.extra_sigma` yazıldı ve
+     güncellemelere bağlandı; `uwsim/mission/run.py` içinde sensör
+     dosyasının beyan ettiği sapmalardan **türetilmesi yazılmadı** ve
+     hiçbir ölçüm tekrarlanmadı. Sıradaki adım tam olarak bu.
+
+203. **Derinlik sensörünün kol kolu da filtrede yok.** Dosya sensörü
+     0.1 m önde beyan ediyor; 10° pitch'te 1.7 cm fark eder ve beyaz
+     gürültü σ'sı 0.89 cm olduğu için bu 2σ. DVL'nin kol koluyla aynı
+     aile; karar 202'nin `extra_sigma` yolu bunu da kapatıyor ama
+     **doğru çözüm H matrisine yönelimi katmaktır**, çünkü terim
+     ölçülebilir, rastgele değil.

@@ -166,14 +166,29 @@ def score_run(result, guidance, *, duration: float = MISSION_SECONDS) -> ScoreCa
         if confirmed and tracker.confirm_t is not None:
             card.detail[f"{name}_tespit_t"] = float(tracker.confirm_t)
 
+    # Varış puanı **dönüşe** verilir, başlangıçta bulunmaya değil.
+    # Sahanın varış noktası ile kalkış noktası aynı (0, 0) olduğu için
+    # araç t = 0'da zaten varış yarıçapında ve yüzeyde: ilk yazımda
+    # 150 saniyelik bir koşu Kare 2'ye hiç gitmeden varış puanını
+    # alıyordu. Ölçüt tamamen yörüngeden okunur: araç varış
+    # yarıçapından **çıkmış** olmak zorunda, sonra geri dönmeli.
+    # Durum makinesinin fazına bakmıyoruz; "tamamlandı" iddiası
+    # puanlamanın girdisi olmamalı.
     arrival = np.asarray(field_geometry.arrival, dtype=float)
     distance = np.hypot(x - arrival[0], y - arrival[1])
-    at_arrival = (distance <= ARRIVAL_RADIUS) & surfaced
-    card.earned["varis"] = bool(np.any(at_arrival))
-    if card.earned["varis"]:
-        index = int(np.argmax(at_arrival))
-        card.t_finish = float(t[index])
-        card.detail["varis_t"] = card.t_finish
+    inside_arrival = distance <= ARRIVAL_RADIUS
+    left = np.flatnonzero(~inside_arrival)
+    card.earned["varis"] = False
+    if left.size:
+        first_departure = int(left[0])
+        returned = inside_arrival & surfaced
+        returned[: first_departure + 1] = False
+        card.earned["varis"] = bool(np.any(returned))
+        card.detail["ayrilis_t"] = float(t[first_departure])
+        if card.earned["varis"]:
+            index = int(np.argmax(returned))
+            card.t_finish = float(t[index])
+            card.detail["varis_t"] = card.t_finish
 
     # Görev bitmediyse kalan süre sıfır; `t_finish` None kalır.
     return card

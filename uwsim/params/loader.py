@@ -45,7 +45,10 @@ from uwsim.physics import thrusters as thrusters_mod
 
 log = logging.getLogger(__name__)
 
-_UNC_KEYS = ("sigma", "sigma_pct", "range")
+_UNC_KEYS = ("sigma", "sigma_pct", "range", "distribution")
+
+#: Desteklenen örnekleme dağılımları (SIM_SPEC_2 §5.4, karar 66).
+_DISTRIBUTIONS = frozenset({"normal", "lognormal", "uniform"})
 
 # Fiziksel olarak pozitif olması gereken parametreler (yaprak adına göre).
 # Örneklemede pozitif tarafta kırpılırlar (SIM_SPEC 7.2).
@@ -117,6 +120,23 @@ def load_param(name: str, raw: Any, expected: str | None = None) -> Param:
         rng_ = np.atleast_1d(np.asarray(to_si(rng_, unit, expected), dtype=float))
 
     sigma_pct = raw.get("sigma_pct")
+    distribution = str(raw.get("distribution", "normal")).strip().lower()
+    if distribution not in _DISTRIBUTIONS:
+        raise ParamError(
+            f"{name}: tanınmayan dağılım {distribution!r}; "
+            f"geçerli olanlar: {sorted(_DISTRIBUTIONS)}"
+        )
+    if distribution == "lognormal":
+        if rng_ is not None:
+            raise ParamError(
+                f"{name}: 'range' düzgün dağılım sınırıdır, lognormal ile birlikte "
+                f"kullanılamaz; sigma ya da sigma_pct ver"
+            )
+        if np.any(np.asarray(value, dtype=float) <= 0.0):
+            raise ParamError(
+                f"{name}: lognormal yalnızca kesin pozitif nominal için tanımlı "
+                f"(nominal {np.asarray(value, dtype=float).ravel()})"
+            )
     return Param(
         name=name,
         value=value,
@@ -126,6 +146,7 @@ def load_param(name: str, raw: Any, expected: str | None = None) -> Param:
         sigma_pct=None if sigma_pct is None else float(sigma_pct),
         range=rng_,
         positive=name.rsplit(".", 1)[-1] in _POSITIVE_LEAVES,
+        distribution=distribution,
     )
 
 

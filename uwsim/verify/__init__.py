@@ -10,6 +10,9 @@ sonucun uyuşmasını ölçmek.
 * `benchmarks`   — kapalı formu bilinen referans problemler.
 * `sensitivity`  — Monte Carlo + parametre duyarlılığı (SIM_SPEC 8.3 sıralaması).
 * `report`       — `docs/VALIDATION.md` üretir.
+* `linearize`    — denge noktasında sayısal A, B; özdeğerler ve marjlar (M8).
+* `filter_consistency` — NEES/NIS χ² tutarlılık testleri (M9).
+* `campaign`     — puan dağılımı ve **puan üzerinde** duyarlılık (M11).
 """
 
 from uwsim.verify.convergence import ConvergenceResult, convergence_study

@@ -38,6 +38,10 @@ class Param:
         sigma_pct: Yüzde standart sapma veya None.
         range: Düzgün dağılım sınırları [alt, üst] (SI) veya None.
         positive: Örneklemede pozitif tarafta kırpılacak mı.
+        distribution: "normal" (varsayılan), "lognormal" ya da "uniform".
+            Lognormal, pozitif olması gereken ve belirsizliği büyük olan
+            parametreler için doğru seçim: normalden çekip negatifi
+            kırpmak dağılımı yanlı yapar (karar 66 ve 195).
     """
 
     name: str
@@ -48,6 +52,7 @@ class Param:
     sigma_pct: float | None = None
     range: np.ndarray | None = None
     positive: bool = False
+    distribution: str = "normal"
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "value", _frozen(self.value))

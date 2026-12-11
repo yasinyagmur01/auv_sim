@@ -33,6 +33,14 @@ def make_rng(seed: int | None = None) -> np.random.Generator:
 def sample_value(param: Param, rng: np.random.Generator) -> float | np.ndarray:
     """Tek parametreden bir örnek çeker.
 
+    Dağılım `param.distribution` ile seçilir; varsayılan `normal`.
+    `lognormal` pozitif olması gereken ve belirsizliği **büyük** olan
+    parametreler için doğru seçim: `sigma_pct: 50` taşıyan sönüm
+    parametrelerinde normalden çekilen örneklerin ~%2.3'ü negatife düşüp
+    kırpılıyor ve dağılımı yanlı yapıyor (karar 66). Lognormal'de
+    örnekler yapısal olarak pozitif, kırpma hiç devreye girmiyor ve
+    **medyan** nominalde kalıyor.
+
     Varsayımlar:
         * `sigma` / `sigma_pct` normal dağılım, `range` düzgün dağılım.
         * `sigma_pct`, bileşen başına `|nominal| * pct/100` std demektir; bu
@@ -49,11 +57,15 @@ def sample_value(param: Param, rng: np.random.Generator) -> float | np.ndarray:
     if param.range is not None:
         lo, hi = float(param.range[0]), float(param.range[1])
         out = rng.uniform(lo, hi, size=nominal.shape)
-    elif param.sigma is not None:
-        out = rng.normal(nominal, np.broadcast_to(param.sigma, nominal.shape))
     else:
-        scale = np.abs(nominal) * (float(param.sigma_pct) / 100.0)
-        out = rng.normal(nominal, scale)
+        if param.sigma is not None:
+            scale = np.broadcast_to(np.asarray(param.sigma, dtype=float), nominal.shape)
+        else:
+            scale = np.abs(nominal) * (float(param.sigma_pct) / 100.0)
+        if param.distribution == "lognormal":
+            out = _lognormal(nominal, scale, rng)
+        else:
+            out = rng.normal(nominal, scale)
 
     out = np.asarray(out, dtype=float)
 
@@ -72,6 +84,48 @@ def sample_value(param: Param, rng: np.random.Generator) -> float | np.ndarray:
         out = clipped
 
     return float(out) if out.ndim == 0 else out
+
+
+def _lognormal(nominal, scale, rng: np.random.Generator) -> np.ndarray:
+    """Medyanı `nominal`, standart sapması `scale` olan lognormal örnek.
+
+    Lognormal dağılımın parametreleri `(μ, σ_log)`; medyan `exp(μ)`,
+    ortalama `exp(μ)·exp(σ_log²/2)` ve standart sapma
+
+        `std = exp(μ)·exp(σ_log²/2)·√(exp(σ_log²) − 1)`.
+
+    `r = scale/nominal` ve `v = exp(σ_log²)` konulursa `std/medyan`
+    oranı `√(v² − v)` olur, yani `v² − v = r²` ve
+
+        `v = (1 + √(1 + 4r²)) / 2`,   `σ_log = √(ln v)`.
+
+    İlk yazımda yaygın olarak görülen `σ_log = √(ln(1 + r²))` formülü
+    kullanıldı; o formül standart sapmayı **medyana** göre verir,
+    gerçek standart sapmaya göre değil. Ölçüm: `sigma_pct = 50` beyan
+    edilen bir parametrede örneklerin standart sapması 55.98 çıkıyordu,
+    yani beyan edilen belirsizlik %12 fazla uygulanıyordu. Beyan ile
+    uygulanan arasındaki sessiz fark, bu projenin kabul etmediği şey.
+
+    **Medyan** nominalde tutuluyor, ortalama değil. Ortalamayı nominalde
+    tutmak medyanı aşağı kaydırırdı; parametrenin "nominal değeri"
+    tipik değer anlamında kullanıldığı için medyan doğru olan.
+    Ölçüm: `sigma_pct = 50` ile normalden çekilen örneklerin %2.28'i
+    negatif oluyor ve kırpılıyor; lognormal'de bu oran sıfır.
+
+    `nominal` sıfır olan bileşenler sıfır kalır (sigma_pct ölçeği de
+    sıfır olduğu için rastgelelik tüketilmez).
+    """
+    nominal = np.asarray(nominal, dtype=float)
+    scale = np.asarray(scale, dtype=float)
+    normal_draw = rng.normal(0.0, 1.0, size=nominal.shape)
+    out = np.array(nominal, dtype=float, copy=True)
+    active = (nominal > 0.0) & (scale > 0.0)
+    if np.any(active):
+        ratio = scale[active] / nominal[active]
+        v = 0.5 * (1.0 + np.sqrt(1.0 + 4.0 * ratio * ratio))
+        sigma_log = np.sqrt(np.log(v))
+        out[active] = nominal[active] * np.exp(sigma_log * normal_draw[active])
+    return out
 
 
 def sample_spec(spec: ParamSpec, rng: np.random.Generator) -> dict[str, float | np.ndarray]:

@@ -34,6 +34,9 @@ from uwsim.core.bus import MeasurementBus
 from uwsim.core.frames import euler_from_quat
 from uwsim.sensors.magnetometer import field_ned
 
+#: `nav.n_rejected` kanalının sütun sırası. Sabit tutulmak zorunda.
+REJECT_CHANNELS = ("depth", "dvl", "mag", "gnss", "zupt")
+
 
 class EskfEstimator:
     """IMU tabanlı ESKF kestirimcisi, `DirectEstimator` ile değiştirilebilir.
@@ -48,6 +51,9 @@ class EskfEstimator:
             "DVL açık / kapalı" karşılaştırması bununla kurulur.
         field_n: Manyetik referans alan (NED, nT ya da normalize); None
             ise Türkiye kıyısı varsayılanı.
+        extra_sigma: Kanal adı -> beyan edilmiş ama kompanze edilmeyen
+            sistematik hata (karar 202). Ölçüm σ'sına kareler toplamıyla
+            eklenir. Kanal adları `"depth"`, `"dvl"`, `"mag"`, `"gnss"`.
         altimeter_channel: İrtifa, filtreye **girmez** (zemin yüksekliği
             durumun parçası değil); doğrudan kontrolcüye aktarılır.
     """
@@ -64,6 +70,7 @@ class EskfEstimator:
         altimeter_channel: str | None = "altimeter",
         field_n=None,
         dvl_position=None,
+        extra_sigma=None,
         max_age: float = 0.5,
         tilt_correct_altitude: bool = True,
     ) -> None:
@@ -78,6 +85,10 @@ class EskfEstimator:
         self.altimeter_channel = altimeter_channel
         self.field_n = np.asarray(field_ned() if field_n is None else field_n, dtype=float)
         self.dvl_position = None if dvl_position is None else np.asarray(dvl_position, float)
+        # Kanal başına, beyan edilmiş ama **kompanze edilmeyen** sistematik
+        # hata (karar 202). Ölçüm kovaryansına kareler toplamıyla girer:
+        # `σ_eff = √(σ_beyaz² + σ_ek²)`.
+        self.extra_sigma = {} if extra_sigma is None else dict(extra_sigma)
         self.max_age = float(max_age)
         self.tilt_correct_altitude = bool(tilt_correct_altitude)
         self._last_imu_t: float | None = None
@@ -134,6 +145,7 @@ class EskfEstimator:
         depth = self._fresh(bus, self.depth_channel)
         if depth is not None:
             sigma = float(np.atleast_1d(depth.sigma)[0]) if depth.sigma is not None else 0.01
+            sigma = float(self._sigma("depth", sigma)[0])
             self.filter.update_depth(float(np.atleast_1d(depth.value)[0]), max(sigma, 1e-6))
 
         dvl = self._fresh(bus, self.dvl_channel)
@@ -143,7 +155,8 @@ class EskfEstimator:
                 omega = np.asarray(gyro.value, dtype=float) - self.filter.nominal.b_g
                 v_b = v_b - np.cross(omega, self.dvl_position)
             sigma = dvl.sigma if dvl.sigma is not None else np.full(3, 0.02)
-            self.filter.update_dvl(v_b, np.maximum(np.atleast_1d(sigma), 1e-6))
+            sigma = self._sigma("dvl", np.broadcast_to(np.atleast_1d(sigma), (3,)))
+            self.filter.update_dvl(v_b, np.maximum(sigma, 1e-6))
 
         mag = self._fresh(bus, self.mag_channel)
         if mag is not None:
@@ -154,6 +167,7 @@ class EskfEstimator:
                 # ölçüm olarak ele alıyor); burada yalnızca σ'yı aynı
                 # ölçeğe indir: birim vektördeki açısal gürültü σ/|m|.
                 sigma = mag.sigma if mag.sigma is not None else np.full(3, 0.01 * norm)
+                sigma = self._sigma("mag", np.broadcast_to(np.atleast_1d(sigma), (3,)))
                 self.filter.update_magnetometer(
                     measured,
                     self.field_n,
@@ -163,9 +177,39 @@ class EskfEstimator:
         gnss = self._fresh(bus, self.gnss_channel)
         if gnss is not None:
             sigma = gnss.sigma if gnss.sigma is not None else np.full(2, 2.0)
-            self.filter.update_gnss(gnss.value, np.maximum(np.atleast_1d(sigma), 1e-6))
+            sigma = self._sigma("gnss", np.broadcast_to(np.atleast_1d(sigma), (2,)))
+            self.filter.update_gnss(gnss.value, np.maximum(sigma, 1e-6))
 
         return self._estimate(t, bus)
+
+    def _sigma(self, channel: str, sigma) -> np.ndarray:
+        """Beyaz gürültü σ'sına beyan edilmiş sistematik hatayı ekler.
+
+        `σ_eff = √(σ_beyaz² + σ_ek²)`. Gerekçesi (karar 202): sensör
+        dosyası 300 nT hard-iron beyan ederken filtreye "ölçüm 6.7 nT'ye
+        kadar iyi" demek, beyan ile uygulanan arasında bir ayrışmadır --
+        karar 128'deki birim tuzağıyla aynı aile. Sapma baskın olan bir
+        artık NIS kapısını aşar, kapı reddeder, reddetme sürüklenmeyi
+        büyütür ve filtre kilitlenir. Ölçüm: DVL'de red oranı %85,
+        derinlikte %30, manyetometrede %26; 600 saniyelik görev 178.
+        saniyede saha sınırı dışına çıkıp iptale gidiyordu.
+
+        **Bu bir iyileştirme değil, dürüstlük düzeltmesidir ve tam çözüm
+        de değildir:** sapmayı beyaz gürültü gibi saymak kısa vadede
+        iyimser (sapma ilintili, gürültü değil), uzun vadede karamsar
+        (sapma kestirilebilirdi). Doğru çözüm sapmaları duruma eklemek;
+        o, filtreyi büyütür ve ayrı bir iştir (bkz. HANDOVER §6).
+        """
+        base = np.atleast_1d(np.asarray(sigma, dtype=float))
+        extra = self.extra_sigma.get(channel)
+        if extra is None:
+            return base
+        extra = np.atleast_1d(np.asarray(extra, dtype=float))
+        if extra.size == 1:
+            extra = np.full(base.shape, float(extra[0]))
+        if extra.shape != base.shape:
+            raise ValueError(f"{channel}: ek σ boyutu {extra.shape}, ölçüm σ'sı {base.shape}")
+        return np.sqrt(base * base + extra * extra)
 
     def _estimate(self, t: float, bus: MeasurementBus) -> StateEstimate:
         nominal = self.filter.nominal
@@ -206,6 +250,10 @@ class EskfEstimator:
 
         Kovaryans **raporlanmak zorundadır**: kestirimin kendisi kadar
         değerli olan, ne kadar güvenildiğidir. Görev kararı buna bakar.
+        Aynı gerekçeyle kapıda **reddedilen** güncelleme sayısı da
+        raporlanıyor (karar 201): bütün DVL güncellemelerini reddeden
+        bir filtre, kanallarda DVL'si hiç olmayan bir filtreyle birebir
+        aynı görünüyordu.
         """
         sigma = self.filter.sigma()
         return {
@@ -219,9 +267,59 @@ class EskfEstimator:
             "nav.sigma_v": sigma[6:9],
             "nav.sigma_bg": sigma[9:12],
             "nav.n_update": np.array([float(self.filter.n_update)]),
+            # Kanal başına red sayısı: DVL, derinlik, manyetometre, GPS.
+            # Sırayı sabit tutmak zorunlu, yoksa kayıt sütunları kayar.
+            "nav.n_rejected": np.array(
+                [float(self.filter.n_rejected.get(name, 0)) for name in REJECT_CHANNELS]
+            ),
             "nav.imu_used": np.array([float(self.imu_used)]),
             "nav.t_valid": np.array(
                 [np.nan if self._last_imu_t is None else float(self._last_imu_t)]
             ),
             "nav.imu_skipped": np.array([float(self.imu_skipped)]),
         }
+
+
+def eskf_config_from_sensors(spec, prefix: str = "sensors.imu", **overrides) -> EskfConfig:
+    """Sensör beyanından **tutarlı** filtre konfigürasyonu türetir.
+
+    T29'un sınadığı şey beyan ile filtrenin eşleşmesidir: değerler kasten
+    bozulunca tutarlılık testi başarısız olmak zorunda. Bu yüzden
+    konfigürasyonu elle yazmak yerine sensörün kendi dosyasından okumak
+    doğru olan; iki yerde ayrı ayrı yazılan bir sayı, zamanla ayrışır ve
+    ayrıştığı an filtre sessizce tutarsız olur.
+
+    Başlangıç kovaryansı (`p0_*`) sensörden **okunamaz**: o, ilk konumun
+    ne kadar iyi bilindiğine dair bir iddiadır ve koşuyu kuran kişiye
+    aittir. Varsayılanlar `EskfConfig`ten gelir, `overrides` ile
+    değiştirilir.
+
+    Args:
+        spec: `load_sensor_spec` ile okunmuş `ParamSpec`.
+        prefix: IMU bloğunun önadı.
+        overrides: Doğrudan `EskfConfig` alanları (`p0_position` vb.).
+
+    Raises:
+        ValueError: IMU bloğunda gürültü yoğunluğu beyan edilmemişse.
+            Sıfır kabul etmek, filtreye "IMU kusursuz" demek olurdu.
+    """
+    from uwsim.sensors.config import _get  # yerel: döngüsel içe alma yok
+
+    fields = {
+        "gyro_density": f"{prefix}.gyro.noise_density",
+        "accel_density": f"{prefix}.accel.noise_density",
+        "gyro_bias_density": f"{prefix}.gyro.bias_density",
+        "accel_bias_density": f"{prefix}.accel.bias_density",
+    }
+    values = {}
+    for field, key in fields.items():
+        value = _get(spec, key, None)
+        if value is None or float(value) <= 0.0:
+            raise ValueError(
+                f"{key} beyan edilmemiş (ya da sıfır); filtre konfigürasyonu "
+                f"sensör beyanından türetilemez. Sıfır kabul etmek filtreye "
+                f"'IMU kusursuz' demek olurdu."
+            )
+        values[field] = float(value)
+    values.update(overrides)
+    return EskfConfig(**values)

@@ -1,0 +1,16 @@
+# configs/environments/sea.yaml — görev ortamı (deniz, 20 m)
+#
+# `configs/fields/teknofest_2027.yaml`'daki saha ile tutarlı: saha dip
+# derinliğini 20 m varsayıyor ve iki ortam ayrışırsa Oto İrtifa yanlış
+# zemine göre çalışır. Derinlik değeri sahayla birlikte güncellenmeli.
+#
+# Havuz (3 m) ve liman (8 m) ortamları görev koşusu için **çok sığ**:
+# araç 5 m seyir derinliğine inemez. Bu dosya o yüzden var.
+name: sea
+rho:       {value: 1025.0, unit: kg/m^3, source: "deniz suyu, 15 C, tablo"}
+g:         {value: 9.81,   unit: m/s^2,  source: "standart"}
+current_n: {value: [0.0, 0.0, 0.0], unit: m/s, source: "nominal koşu akıntısız (tanım)"}
+seabed:    {flat_depth: {value: 20.0, unit: m, source: "TBD -- şartname; saha dosyasıyla tutarlı"}}
+visibility:  null
+sound_speed: null
+mag_field:   null

@@ -187,6 +187,48 @@ class SlopedSeabed(SeabedBase):
         s = num / den
         return float(s) if s > 0.0 else NO_RETURN
 
+    @property
+    def normal(self) -> np.ndarray:
+        """Zemine **dik** birim vektör, zeminden araca doğru (NED).
+
+        Düzlem `gx·x + gy·y − z + c = 0` olduğundan normal
+        `(−gx, −gy, 1)/√(1+|g|²)`; eğim sıfırken tam olarak dikey.
+        """
+        gx, gy = float(self.gradient[0]), float(self.gradient[1])
+        vec = np.array([-gx, -gy, 1.0])
+        return vec / math.sqrt(1.0 + gx * gx + gy * gy)
+
+    def cone_range(self, origin_n, axis_n, half_angle: float = 0.0) -> float:
+        """Koni içindeki en kısa dönüş -- **kapalı form**.
+
+        Düz zeminin analitik çözümünün (`FlatSeabed.cone_range`) eğimli
+        genellemesi. Mesafe `r = h_dik / (d·n)` olduğundan en kısa dönüş
+        `d·n`'in koni içindeki **en büyük** değerinde elde edilir: eksen
+        ile normal arasındaki açı `φ` ise ulaşılabilecek en küçük açı
+        `max(φ − α, 0)` ve
+
+            `r = h_dik / cos(max(φ − α, 0))`.
+
+        Taban sınıfının taramalı uygulaması bir yaklaşımdır ve bu
+        kapalı formdan 1.7e-4 bağıl farkla ayrılıyordu; o fark eğimi
+        sıfırlayınca düz zemine **birebir** indirgeme iddiasını
+        bozuyordu (T40). Girintili (çok değerli) zeminler için tarama
+        hâlâ doğru araç; düzlem için değil.
+        """
+        o = np.asarray(origin_n, dtype=float).reshape(3)
+        axis = _unit(axis_n)
+        normal = self.normal
+        # Dikey boşluk -> dik mesafe: normalin z bileşeniyle ölçeklenir.
+        gap = self.depth_at(o[0], o[1]) - o[2]
+        if gap < 0.0:
+            return NO_RETURN  # araç zeminin altında
+        perpendicular = gap * float(normal[2])
+        angle = math.acos(float(np.clip(np.dot(axis, normal), -1.0, 1.0)))
+        best = max(angle - float(half_angle), 0.0)
+        if best >= math.pi / 2.0:
+            return NO_RETURN
+        return perpendicular / math.cos(best)
+
 
 def seabed_from_env(env) -> Seabed | None:
     """Ortamdan zemin modeli üretir.

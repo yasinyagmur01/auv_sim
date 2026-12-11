@@ -241,6 +241,11 @@ class Eskf:
         self.reports: list[UpdateReport] = []
         self.n_propagate = 0
         self.n_update = 0
+        #: Kanal başına kapıda reddedilen güncelleme sayısı. **Raporlanmak
+        #: zorundadır:** her DVL güncellemesini reddeden bir filtre,
+        #: kanallarda DVL'si hiç olmayan bir filtreyle birebir aynı
+        #: görünüyordu (karar 201). Sayaç olmadan kusur sessiz kalıyor.
+        self.n_rejected: dict[str, int] = {}
 
     def reset(self, nominal: NominalState | None = None) -> None:
         """Determinizm için: koşu başında çağrılır (karar 73 ile aynı gerekçe)."""
@@ -251,6 +256,7 @@ class Eskf:
         self.reports = []
         self.n_propagate = 0
         self.n_update = 0
+        self.n_rejected = {}
 
     @property
     def gravity_n(self) -> np.ndarray:
@@ -314,6 +320,7 @@ class Eskf:
         if gate is not None and nis > gate:
             report.accepted = False
             self.reports.append(report)
+            self.n_rejected[name] = self.n_rejected.get(name, 0) + 1
             return report
 
         k = self.p @ h.T @ np.linalg.inv(s)

@@ -1,5 +1,6 @@
 """Görev katmanı: saha geometrisi, durum makinesi, tespit vekili."""
 
+from uwsim.mission.autonomy import MissionGuidance, MissionProfile, square_search
 from uwsim.mission.detection import (
     DetectionModel,
     DetectionTracker,
@@ -17,8 +18,31 @@ from uwsim.mission.fsm import (
     default_plan,
     verify_no_deadlock,
 )
+from uwsim.mission.scoring import (
+    BONUS_ITEMS,
+    MISSION_SECONDS,
+    SCORE_ITEMS,
+    TOTAL_GP,
+    ScoreCard,
+    match_points,
+    score_run,
+    score_table,
+    unknown_scoring_values,
+)
 
 __all__ = [
+    "BONUS_ITEMS",
+    "MISSION_SECONDS",
+    "SCORE_ITEMS",
+    "TOTAL_GP",
+    "MissionGuidance",
+    "MissionProfile",
+    "ScoreCard",
+    "match_points",
+    "score_run",
+    "score_table",
+    "square_search",
+    "unknown_scoring_values",
     "DEFAULT_HYSTERESIS",
     "TERMINAL",
     "DeadlockError",
