@@ -325,3 +325,131 @@ tek satırla kayıt altına alınır. En yeni kayıt en altta.
     `uwsim/params/sampling.py`'de parametre başına dağılım seçimi
     (`distribution: normal | lognormal | uniform`) eklenmeli. Rapor bu
     sınırı kendi sonuç bölümünde açıkça yazar.
+
+## M6a — ayrık zaman omurgası
+
+67. **Komut hesabı türev fonksiyonundan çıkarıldı.** M4'te komut kancası
+    `derivative()` içinden çağrılıyordu; RK4 türevi adım başına **dört kez**,
+    ara zamanlarda ve ara durumlarla değerlendirir. Saf bir zaman
+    fonksiyonu için bu zararsızdı, ama durum taşıyan bir kontrolcü ara
+    adımlarda dört kez ilerletilince `dt`'ye bağımlı davranır. Artık komut
+    dış döngüde, kontrol periyodu başına **tam bir kez** hesaplanır ve
+    `ZeroOrderHold` periyot boyunca tutar. T13 bunu sayarak kanıtlar
+    (sayaç periyot sayısına eşit, `4 × adım sayısı` değil).
+68. **`derivative()` saf kalır: RNG yok, yan etki yok, ayrık ilerletme yok.**
+    Gürültü türev içinde çekilse RK4'ün dört değerlendirmesi dört farklı
+    gürültü görürdü; türev artık `dt`'den bağımsız bir fonksiyon olmaz,
+    determinizm `dt`'ye bağlanır ve `verify/reference.py`'nin DOP853 çapraz
+    doğrulaması anlamsızlaşır (değişken adımlı integratör farklı sayıda
+    değerlendirme yapar). Bu kural, M5'in bütün doğrulama altyapısının
+    M6 sonrası da geçerli kalmasının tek sebebidir.
+69. **Otonomi yığını gerçek durumu göremez; yapısal olarak.**
+    `autonomy.step(t, bus)` imzasında `State` yoktur, veri yolu salt
+    okunurdur ve her `Measurement.value` **kopyadır** (görünüm olsa `.base`
+    üzerinden bütün durum vektörüne ulaşılabilirdi). T16 bunu dört bağımsız
+    yolla sınar. Mükemmel durum geri beslemesiyle test edilen bir kontrolcü
+    geçer ama sahada batar.
+70. **Sensör RNG akışı ada göre türetilir, liste sırasına göre değil**
+    (`SeedSequence([seed, sha256(ad)])`). Sıraya bağlı olsaydı listeye bir
+    sensör eklemek var olanların gürültüsünü kaydırır ve bütün eski koşular
+    yeniden üretilemez hâle gelirdi. T14 bunu açıkça sınar.
+71. **Koşu başında her sensör sıfırlanır** (`reset()`). Sensörler bias ve
+    fix durumu taşır; aynı nesne iki koşuda kullanılırsa ikinci koşu
+    birincinin bias'ıyla başlar ve determinizm (SIM_SPEC 2.3) **sessizce**
+    kırılır.
+72. **Kontrol periyodu `dt`'nin tam katı olmak zorunda.** Değilse hata.
+    M5'te `duration/dt` tam sayı olmadığında yakınsama mertebesinin
+    sessizce 2 çıktığı tuzağın (karar 7) aynısıdır: tam kat olmazsa kontrol
+    anları ızgaraya düşmez ve zamanlama kayar.
+73. **Kanal başına ayrı zaman dizisi; ileri-doldurma yapılmaz.** Ayrık
+    katmanlar farklı oranlarda örneklenir ve tek bir geniş tabloya
+    sığmazlar. 1 Hz'lik bir GPS ölçümünü 50 Hz'e doldurmak, grafikte 50 kat
+    daha fazla bilgi varmış gibi gösterir ve RMSE hesabını sessizce bozar.
+    Çıktı uzun (long) biçimli ayrı bir CSV'dir (`*.channels.csv`).
+74. **Kanal kaydı `t_sample` taşır, teslim anını değil.** Gecikme
+    `t − t_sample` farkından okunur. Kayıt teslim anını taşısa kestirim
+    metrikleri (RMSE) yanlış hizalanırdı. T18 ikisini ayrı ayrı sınar.
+75. **Koşu sonundaki kayıt anında teslim yapılmaz.** O anda otonomi
+    koşmaz, yani teslim edilecek ölçümün tüketicisi yoktur; kuyrukta kalan
+    ölçümler kaybolur. Bu doğrudur, çünkü gerçekten hiç varmamışlardır.
+    Teslim edilen ölçüm sayısı `floor((T − dt − τ_lat)·r) + 1`'dir ve bu
+    testte kapalı formla yazılıdır (ilk yazımda test varsayımı yanlıştı,
+    kod haklıydı -- HANDOVER §8'deki dördüncü tuzağın tekrarı).
+76. **Sınır ve sağlık denetimi koşuyu durdurabilir.** Zemin teması, yüzey
+    ihlali, `‖ν‖` sınırı, NaN/Inf ve kuaterniyon normu denetlenir. Sessizce
+    devam etmek, zeminin içinden geçen "başarılı" görev koşuları üretirdi.
+    Iraksama **hata fırlatır** (`DivergenceError`), olaylar kayda geçer.
+77. **PWM aralık dışı komut sessizce kırpılmaz, hata verir.** Kırpma,
+    dağıtım katmanının sınırları gözetmediğini gizler; M4'teki "komut
+    sessizce yok sayılıyordu" kusurunun (karar kaydı 9) aynı sınıfı.
+    Reddedilen komut tutulan değeri de değiştirmez.
+78. **Komutun birimi itki eğrisinin varlığına bağlıdır.** Eğri varsa komut
+    PWM ve sınırlar `[1100, 1900]`; eğri yoksa komut doğrudan newton ve
+    sınır ayrıdır. Tek bir sınır kümesi kullanılsa newton cinsinden bir
+    komut PWM sınırına çarpardı.
+79. **İvmeölçer için `TruthView.nu_dot` tembel hesaplanır.** İvmeölçer
+    özgül kuvvet ölçer ve bu `ν̇`yi gerektirir; `ν̇` bütün kuvvet modelinin
+    çözülmesi demektir. Her adımda çözmek yerine yalnızca ivmeölçer
+    örneklediğinde çözülür. Sayısal türev **alınmaz**: gürültüyü yükseltir
+    ve modelin kendi bilgisini çöpe atar.
+
+## M6b — sensör katmanı
+
+80. **Beyan edilen `sigma` ile gerçek gürültü ayrı tutulur.**
+    `Measurement.sigma` sensörün **beyan ettiği** belirsizliktir; kestirimci
+    onu kullanır. İkisini bilinçli olarak ayırmak, beyan yanlışken filtre
+    tutarlılığının bozulduğunu gösteren T29'u mümkün kılar. Gerçek hayatta
+    en sık yapılan hata budur.
+81. **Datasheet dönüşümü tek bir yerde.** Datasheet'ler gürültüyü spektral
+    yoğunluk verir (`°/√h`, `m/s/√h`); örnek başına sapma `σ_c/√Δt`'dir ve
+    yalnızca `white_sigma` içinde hesaplanır. Yanlış yapılırsa gürültü
+    örnekleme oranıyla sessizce ölçeklenir. T15 doğru değişmezi sınar:
+    sabit süreli pencerenin **ortalamasının** sapması orandan bağımsızdır.
+82. **Gürültü yoğunlukları `dimensionless` + `source`.** `rad/s/√Hz` pint
+    ile ifade edilemez. SIM_SPEC 7.4'ün `added_mass_diag` için verdiği
+    kararın (karar 1) aynısı. Boyutu ifade edilebilen alanlar (`latency`,
+    `position`, `min_range`, ...) ise boyut denetiminden geçer: `latency`
+    yerine `kg` yazılırsa yükleme çöker (T8 disiplini).
+83. **Araç yazılımının varsaydığı ρ, ortamın gerçek ρ'sundan ayrı bir
+    parametredir** (`DepthSensor.rho_assumed`). Tatlı su varsayımıyla
+    denize girmek 10 m'de **25 cm** sistematik derinlik hatası demektir;
+    ortalaması alınarak yok edilemez ve kare içinde yüzeye çıkma puanını
+    etkileyecek büyüklüktedir. Ayrı parametre olmasa bu hata simüle
+    **edilemezdi**.
+84. **Altimetre dikey mesafe değil eğik mesafe ölçer.** Huzme konisi
+    içindeki en yakın dönüş alınır: düz zeminde `h/cos(max(tilt − α, 0))`.
+    Koni dikeyi içeriyorsa (küçük eğim) okuma tam dikey mesafedir, yani
+    geniş huzme küçük eğimleri **gizler**. Zemin geometrisi
+    `uwsim/environment/seabed.py`'de ayrı bir arayüzdür, böylece M12'de
+    eğimli zemin eklenince sensör kodu değişmez.
+85. **Menzil dışı ölçüm `valid=False` döner; sıfır ya da son değer
+    döndürülmez.** Kontrolcü son değeri gerçek bir ölçüm sanar ve bu en
+    sinsi hata kaynağıdır. Aynı sebeple `MeasurementBus.value()` varsayılan
+    değerin **açıkça** verilmesini zorunlu kılar.
+86. **DVL'in yer ve su referansları ayrı kanallarda yayınlanır**
+    (`dvl.ground`, `dvl.water`), biri geçerliyken diğeri açıkça geçersiz.
+    Tek bir "hız" kanalı yayınlamak, kestirimcinin bu ayrımı görmesini
+    imkânsız kılardı: 0.3 m/s akıntıda iki referans 10 dakikada **180 m**
+    farkeder.
+87. **DVL gürültüsü huzme bazında üretilir, sonra geometriden geri
+    çözülür.** Böylece anizotropi kendiliğinden doğar ve beyan edilen σ da
+    ondan türetilir: Janus 30°'de `(DᵀD)⁻¹ = diag(2, 2, 1/3)`, yani yatay
+    belirsizlik dikeyin **2.45 katı**. Köşegen tek bir σ ile taklit etmek
+    bu yapıyı yok eder ve kestirimciyi yatayda iyimser yapar.
+88. **GNSS hatası beyaz değil, Gauss-Markov + beyazdır.** Gerçek GNSS
+    hatası dakikalar mertebesinde ilintilidir (iyonosfer, çoklu yol).
+    Beyaz varsayımı filtreyi iyimser yapar: ardışık ölçümleri bağımsız
+    sanıp kovaryansını fazla düşürür. T29'un aradığı hata sınıfı tam budur.
+89. **GNSS fix kapısı antene bakar, araç referans noktasına değil,**
+    ve her yüzeye çıkış TTFF bedelini **yeniden öder**. Araç yatıkken
+    gövde üstündeki anten suya girebilir; kapı yönelime bağlıdır. TTFF
+    doğrudan puandır: `SP = GP × (kalan/600)`.
+90. **GNSS dikey bileşen yayınlamaz.** GNSS'in dikey hatası yatayın 2-3
+    katıdır ve araçta zaten basınç sensörü var; dikeyi GNSS'ten almak kötü
+    mühendisliktir.
+91. **Manyetometre ham alan vektörü yayınlar, kerteriz hesaplamaz.** Eğim
+    telafisi yönelim bilgisi gerektirir ve yönelim kestirimcinin işidir.
+    Sensörün kendi çıktısını yorumlaması, kestirimcinin hatasını sensöre
+    taşırdı. İtici akımının alan bozulması modellenir
+    (`current_coupling`): kerterizi **komutla ilintili** hâle getiren,
+    pratikte en can sıkıcı gerçek hata.

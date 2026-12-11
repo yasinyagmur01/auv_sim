@@ -30,6 +30,11 @@ Adım sırası (her iç adımda):
 5. kayıt (log aralığı)
 6. sağlık/sınır denetimi
 7. bir RK4 adımı + kuaterniyon normalizasyonu
+
+Son adımdan sonra durum bir kez daha kaydedilir ama **teslim yapılmaz**:
+o anda otonomi koşmaz, yani teslim edilecek ölçümün tüketicisi yoktur.
+Kuyrukta kalan (teslim anı koşu sonunu aşan) ölçümler kaybolur -- bu
+doğrudur, çünkü gerçekten de hiç varmamışlardır.
 """
 
 from __future__ import annotations
@@ -119,6 +124,53 @@ class ZeroOrderHold:
         """Tutulan değeri döner. `state` **kullanılmaz** (kasten)."""
         self.n_reads += 1
         return self._value
+
+
+class TruthView:
+    """Sensörlerin gerçek durum görünümü: `State` + türetilmiş büyüklükler.
+
+    Çoğu sensör yalnızca durumu okur (`depth`, `p_n`, `nu`, `rotation`), ama
+    ivmeölçer **özgül kuvveti** ölçer ve bunun için `ν̇`ye ihtiyaç duyar; ν̇
+    ise bütün kuvvet modelinin çözülmesini gerektirir. Bu görünüm, `State`in
+    bütün özniteliklerini olduğu gibi geçirir ve `nu_dot`u **gerektiğinde**
+    (tembel) hesaplar: ivmeölçer örneklemeyen bir adımda hiç hesaplanmaz.
+
+    Otonomi yığını bu nesneyi **görmez**; yalnızca sensörler görür (T16).
+    """
+
+    __slots__ = ("state", "t", "_accel", "_nu_dot", "_tau")
+
+    def __init__(self, state: State, t: float, accel) -> None:
+        self.state = state
+        self.t = float(t)
+        self._accel = accel
+        self._nu_dot: np.ndarray | None = None
+        self._tau: np.ndarray | None = None
+
+    def __getattr__(self, name):
+        return getattr(self.state, name)
+
+    def _solve(self) -> None:
+        self._nu_dot, self._tau = self._accel(self.t, self.state)
+
+    @property
+    def nu_dot(self) -> np.ndarray:
+        """ν̇ (6,), gövde çerçevesinde. İlk erişimde çözülür."""
+        if self._nu_dot is None:
+            self._solve()
+        return self._nu_dot
+
+    @property
+    def tau_total(self) -> np.ndarray:
+        """Toplam wrench (6,). İlk erişimde çözülür."""
+        if self._tau is None:
+            self._solve()
+        return self._tau
+
+    @property
+    def v_n(self) -> np.ndarray:
+        """NED'de yere göre öteleme hızı = R(q)·v_b."""
+        return self.state.rotation @ self.state.v_b
 
 
 @dataclass
@@ -337,6 +389,14 @@ def run_closed_loop(
         raise ValueError(f"sensör adları tekil olmalı: {names}")
     rngs = {s.name: sensor_rng(seed, s.name) for s in sensors}
     next_k = {s.name: 0 for s in sensors}
+    # Sensörler bias ve fix durumu gibi dahili durum taşır. Aynı nesne iki
+    # koşuda kullanılırsa ikinci koşu birincinin bias'ıyla başlar ve
+    # determinizm (SIM_SPEC 2.3) sessizce kırılır. Bu yüzden koşu başında
+    # her sensör sıfırlanır.
+    for sensor in sensors:
+        reset = getattr(sensor, "reset", None)
+        if callable(reset):
+            reset()
     queue: list[tuple[float, int, Measurement]] = []
     seq = 0
 
@@ -404,6 +464,7 @@ def run_closed_loop(
         bus.set_time(t)
 
         # 1. oranı gelmiş sensörler
+        truth = TruthView(st, t, sim.accel) if sensors else None
         for sensor in sensors:
             rate = float(sensor.rate_hz)
             if rate <= 0.0:
@@ -416,7 +477,7 @@ def run_closed_loop(
                 jitter = float(_sensor_attr(sensor, "jitter", 0.0))
                 if jitter > 0.0:
                     latency += float(rng.uniform(0.0, jitter))
-                for m in sensor.sample(t_sample, st, sim.vehicle, sim.env, rng):
+                for m in sensor.sample(t_sample, truth, sim.vehicle, sim.env, rng):
                     seq += 1
                     heapq.heappush(queue, (t_sample + latency, seq, m))
 
