@@ -124,6 +124,15 @@ def build_metadata(
         "thrusters": list(result.thruster_names),
         "columns": columns(result),
     }
+    # Dalga varsa deniz durumu meta veriye yazılır: tohum, Hs, Tp ve
+    # bileşen sayısı olmadan dalgalı bir koşu tekrarlanabilir değildir.
+    # Dalga yoksa anahtar **hiç** eklenmez, yani mevcut koşuların meta
+    # verisi ve `run_id`si birebir aynı kalır.
+    from uwsim.environment.waves import wave_from_env
+
+    wave_field = wave_from_env(env)
+    if wave_field is not None:
+        meta["environment"]["waves"] = wave_field.describe()
     if extra:
         meta["extra"] = dict(extra)
     meta["run_id"] = _run_id(meta)

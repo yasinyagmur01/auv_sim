@@ -35,6 +35,12 @@ PARTS = (
         "sayı o koşuda gerçekten ölçülmüştür.",
     ),
     (
+        "Bölüm B2 — Donanım hazırlık planı",
+        REPO_ROOT / "docs" / "DONANIM_HAZIRLIK.md",
+        "Tezgah ve havuz ölçüm planı: her `YER TUTUCU` değeri hangi ölçümle "
+        "değişir, hangi sırayla.",
+    ),
+    (
         "Bölüm C — Tasarım kararları",
         REPO_ROOT / "docs" / "DECISIONS.md",
         "Neden böyle yapıldığının numaralı kaydı. Bir kararı değiştirmeden "

@@ -171,7 +171,78 @@ altına koyar; pozitif tanımlı fiziksel büyüklükler için lognormal daha
 doğru olurdu. Kırpma sonucu az miktarda yanlı yapar; ileride
 düzeltilmeli.
 
-## 6. Yeniden üretme
+## 6. Dalga alanı (M12) -- çift doğrulama
+
+Airy doğrusal dalga, sonlu su derinliği (d = 20 m). Yörüngesel hız
+genliği üç derinlikte (z = 0.15 / 4 / 5 m) ve derinlik okumasının
+salınımı (z = 0.15 m):
+
+| dalga | dalga boyu (m) | model (m/s) | elle (m/s) | derinlik salınımı (m) |
+|---|---|---|---|---|
+| H=0.3 m, T=3.0 s | 14.1 | 0.294 / 0.053 / 0.034 | 0.294 / 0.053 / 0.034 | ±0.140 |
+| H=0.5 m, T=4.0 s | 25.0 | 0.378 / 0.144 / 0.112 | 0.378 / 0.144 / 0.112 | ±0.241 |
+| H=0.5 m, T=6.0 s | 55.0 | 0.263 / 0.172 / 0.154 | 0.263 / 0.172 / 0.154 | ±0.246 |
+
+En büyük sapma **0.0005 m/s** (elle hesap iki ondalığa yuvarlanmıştı,
+yani sapmanın tamamı yuvarlamayla açıklanıyor).
+
+Dağılım bağıntısının (`w² = g·k·tanh(k·d)`) artığı:
+
+| T (s) | d (m) | k (1/m) | k·d | bağıl artık |
+|---|---|---|---|---|
+| 1 | 2 | 4.024304 | 8.05 | 0.0e+00 |
+| 1 | 20 | 4.024304 | 80.49 | 0.0e+00 |
+| 2 | 2 | 1.038211 | 2.08 | 0.0e+00 |
+| 2 | 20 | 1.006076 | 20.12 | 1.8e-16 |
+| 4 | 2 | 0.387236 | 0.77 | 1.8e-16 |
+| 4 | 20 | 0.251540 | 5.03 | 0.0e+00 |
+| 8 | 2 | 0.181116 | 0.36 | 1.8e-16 |
+| 8 | 20 | 0.070762 | 1.42 | 0.0e+00 |
+| 16 | 2 | 0.089124 | 0.18 | 3.6e-16 |
+| 16 | 20 | 0.029592 | 0.59 | 0.0e+00 |
+
+Yüzeye çıkış eşiği **0.35 m**: yukarıdaki salınımlar eşiğin
+%40-70'i kadar. Puanın 70'i (2 × 20 kare yüzeyi + 30 varış) bu
+karara bağlı olduğu için dalga modeli bir süs değil (karar 222).
+
+JONSWAP ayrıklaştırması (Hs = 0.5 m, Tp = 4 s) bileşen sayısından
+bağımsız olarak Hs'yi korur -- genlikler bu amaçla ölçekleniyor
+(karar 218):
+
+| bileşen | Hs (m) | bağıl hata |
+|---|---|---|
+| 4 | 0.500000 | 0.0e+00 |
+| 8 | 0.500000 | 0.0e+00 |
+| 16 | 0.500000 | 1.1e-16 |
+| 24 | 0.500000 | 0.0e+00 |
+| 48 | 0.500000 | 1.1e-16 |
+
+## 7. Varsayımlar (ölçüm olmayan her değer)
+
+Aşağıdaki değerler **ölçüm değil varsayımdır** ve şartname
+açıklandığında güncellenecektir. Liste kodun kendi `unknown_*`
+işlevlerinden üretiliyor, elle tutulmuyor.
+
+### Saha geometrisi
+
+`arrival`, `bottom_depth`, `bounds`, `squares.kare1`, `squares.kare2`, `start`
+
+### Puan kalemleri
+
+| kalem | puan | tür | kaynak |
+|---|---|---|---|
+| Kare 1 içinde yüzeye çıkış | 20 | GP | TBD — şartname |
+| Kare 2 içinde yüzeye çıkış | 20 | GP | TBD — şartname |
+| Kare 1'de nesne tespiti | 15 | GP | TBD — şartname |
+| Kare 2'de nesne tespiti | 15 | GP | TBD — şartname |
+| varış noktasına dönüş ve yüzeye çıkış | 30 | GP | TBD — şartname |
+| tam otonom koşu (operatör girdisi yok) | 60 | BONUS | TBD — şartname |
+| süre bonusu (dağılımı açıklanmadı) | 60 | BONUS | TBD — şartname |
+
+Toplamlar şartnameden; **kalem dağılımı çıkarımdır** (7 kalem `TBD` işaretli, karar 176).
+
+
+## 8. Yeniden üretme
 
 ```powershell
 python -m uwsim.verify.report

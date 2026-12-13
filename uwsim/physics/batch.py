@@ -13,7 +13,8 @@ geçmez; onun **toplu karşılığıdır** ve doğruluğu ona karşı ölçülü
 kalıbının aynısı). Referans tanım hâlâ `Simulator`dır.
 
 **Sessiz atlama yok.** Toplu yol yalnızca yerleşik kuvvet kaynaklarını
-tanır. Tanımadığı bir kaynak gördüğünde **durur**: özel bir `τ_ext`
+tanır; dalga (M12) **tanınmayanlar** arasındadır ve dalgalı bir ortam
+verildiğinde toplu yol durur (T45). Tanımadığı bir kaynak gördüğünde **durur**: özel bir `τ_ext`
 kaynağını sessizce düşürmek, kampanya sonuçlarını kimsenin farketmeyeceği
 biçimde yanlış yapardı. `tests/test_extensibility.py`'nin koruduğu
 genişletilebilirlik sözleşmesi burada bir red ile korunur.
@@ -139,6 +140,17 @@ class BatchSimulator:
         self.n_thrusters = 0 if thrusters is None else thrusters.n
 
         base = default_sources() if sources is None else tuple(sources)
+        if sources is None:
+            # Tekil `Simulator` dalgayı ortamdan okuyup kendiliğinden
+            # takıyor (karar 219). Toplu yol da aynısını yapmak
+            # **zorunda**: yoksa dalgalı bir ortamda toplu türev dalgayı
+            # sessizce atlardı ve iki yol ayrışırdı. Burada eklemek,
+            # aşağıdaki denetimin görünür bir red üretmesini sağlar.
+            from uwsim.environment.waves import wave_force_from_env
+
+            wave = wave_force_from_env(env)
+            if wave is not None:
+                base = (*base, wave)
         if thrusters is not None and not any(isinstance(s, Thrusters) for s in base):
             base = (*base, Thrusters(thrusters))
         for source in base:

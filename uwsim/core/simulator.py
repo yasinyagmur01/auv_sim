@@ -1,7 +1,7 @@
 """Adım döngüsü, kuvvet dökümü ve sonuç kabı.
 
-Kuvvet kaynakları bir listeye eklenen bileşenlerdir (`ForceSource`); sonraki
-aşamalarda kablo, dalga ve sensörler aynı döngüye takılacak (SIM_SPEC Bölüm 11).
+Kuvvet kaynakları bir listeye eklenen bileşenlerdir (`ForceSource`); kablo,
+dalga ve sensörler aynı döngüye takılır (SIM_SPEC Bölüm 11).
 Her adımda her terimin katkısı ayrı ayrı loglanabilir -- hata ayıklamanın ana
 aracı budur (SIM_SPEC 2.4).
 
@@ -32,6 +32,7 @@ from uwsim.core.frames import cross3, quat_derivative, quat_normalize, rotation_
 from uwsim.core.integrator import DEFAULT_DT, rk4_step
 from uwsim.core.state import STATE_SIZE, State
 from uwsim.environment.current import current_at
+from uwsim.environment.waves import wave_force_from_env
 from uwsim.physics.damping import damping_force
 from uwsim.physics.hydrostatics import hydrostatic_wrench
 from uwsim.physics.rigid_body import check_symmetric, coriolis_force
@@ -329,6 +330,14 @@ class Simulator:
         self._voltage = _as_voltage(voltage, thrusters)
 
         base = default_sources() if sources is None else tuple(sources)
+        if sources is None:
+            # Ortam dosyasında dalga varsa kuvvet kaynağı **kendiliğinden**
+            # devreye girer (karar 219). Kaynak listesi elle verildiğinde
+            # dokunulmaz: `sources=()` yine birebir boş kalır (T_ext
+            # sözleşmesi, tests/test_extensibility.py).
+            wave = wave_force_from_env(env)
+            if wave is not None:
+                base = (*base, wave)
         if thrusters is not None and not any(isinstance(s, Thrusters) for s in base):
             base = (*base, Thrusters(thrusters))
         self.sources: tuple[ForceSource, ...] = base

@@ -1,7 +1,12 @@
 """Ortam parametreleri (SIM_SPEC Bölüm 5).
 
-M0–M4 kapsamı: ρ, g, NED'de sabit akıntı, düz zemin derinliği. Dalga modeli,
-görüş mesafesi, ses hızı ve manyetik alan şemada yer tutar ama kullanılmaz.
+M0–M4 kapsamı: ρ, g, NED'de sabit akıntı, düz zemin derinliği. Görüş
+mesafesi, ses hızı ve manyetik alan şemada yer tutar ama kullanılmaz.
+
+Dalga (M12) burada **modele** çevrilir: dosyada `waves` bloğu varsa
+`extra["waves"]` bir `AiryWaves` alanı taşır ve simülatör, derinlik
+sensörü ile GPS onu oradan okur. Blok yoksa anahtar hiç yoktur ve her
+şey M0–M4 davranışında kalır.
 """
 
 from __future__ import annotations
@@ -69,6 +74,19 @@ def build_env(spec: ParamSpec, values: Mapping[str, Any] | None = None) -> EnvPa
 
     current = vals.get("current_n")
     flat = vals.get("seabed.flat_depth")
+    extra = dict(spec.extra)
+    if "waves_options" in extra or any(k.startswith("waves.") for k in vals):
+        # Dalga alanı burada kurulur, yükleyicide değil: su derinliği
+        # verilmemişse zemin derinliğinden türüyor ve o değer de bu
+        # fonksiyonun elinde (örneklenmiş hâliyle).
+        from uwsim.environment.waves import waves_from_values
+
+        extra["waves"] = waves_from_values(
+            vals,
+            extra.get("waves_options", {}),
+            g=float(vals["g"]),
+            flat_depth=None if flat is None else float(flat),
+        )
     return EnvParams(
         name=spec.name,
         rho=float(vals["rho"]),
@@ -76,5 +94,5 @@ def build_env(spec: ParamSpec, values: Mapping[str, Any] | None = None) -> EnvPa
         current_n=np.zeros(3) if current is None else np.asarray(current, dtype=float),
         flat_depth=None if flat is None else float(flat),
         config_hash=spec.config_hash,
-        extra=dict(spec.extra),
+        extra=extra,
     )

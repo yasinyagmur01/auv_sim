@@ -29,6 +29,7 @@ import yaml
 from uwsim.environment.environment import EnvParams, build_env
 from uwsim.params.schema import Param, ParamError, ParamSpec
 from uwsim.params.units import (
+    DIM_ANGLE,
     DIM_DIMENSIONLESS,
     DIM_FORCE,
     DIM_INERTIA,
@@ -385,6 +386,31 @@ def load_env_spec(path: str | Path) -> ParamSpec:
     extra = {
         k: raw.get(k) for k in ("visibility", "sound_speed", "mag_field") if raw.get(k) is not None
     }
+
+    # Dalga (M12). Sayısal alanlar düz `Param` olarak girer -- kampanya ve
+    # duyarlılık çözümlemesi onları diğer parametreler gibi örnekleyebilsin
+    # diye (karar 220). Sayısal olmayan seçenekler (spektrum adı, bileşen
+    # sayısı, tohum) `extra["waves_options"]`da kalır; modeli `build_env`
+    # kurar, çünkü su derinliği zemin derinliğinden türeyebiliyor.
+    waves = raw.get("waves")
+    if waves is not None:
+        if not isinstance(waves, Mapping):
+            raise ParamError("waves: eşleme olmalı (spectrum, hs/tp ya da height/period)")
+        for key, dim in (
+            ("hs", DIM_LENGTH),
+            ("tp", DIM_TIME),
+            ("height", DIM_LENGTH),
+            ("period", DIM_TIME),
+            ("water_depth", DIM_LENGTH),
+            ("direction", DIM_ANGLE),
+        ):
+            if waves.get(key) is not None:
+                params[f"waves.{key}"] = load_param(f"waves.{key}", waves[key], dim)
+        extra["waves_options"] = {
+            k: waves[k]
+            for k in ("spectrum", "gamma", "n_components", "seed", "dither", "phase")
+            if waves.get(k) is not None
+        }
     return ParamSpec(
         name=str(raw.get("name", path.stem)),
         params=params,

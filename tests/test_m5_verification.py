@@ -448,6 +448,28 @@ def test_report_builds_without_running_the_slow_sections():
     assert _table(["a", "b"], [["1", "2"]]).count("|") == 9
 
 
+def test_the_report_lists_every_assumption():
+    """Rapor, ölçüm olmayan her değeri **adıyla** basar.
+
+    Bir raporun en kolay yanlış okunduğu yer, ölçüm ile varsayımın aynı
+    tabloda yan yana durduğu yerdir. Bu bölüm elle tutulmuyor: kodun
+    `unknown_*` işlevlerinden üretiliyor, böylece yeni bir varsayım
+    eklendiğinde rapora kendiliğinden giriyor. Test o bağı sınıyor --
+    bölüm sabit bir metne dönerse burası yakalar.
+    """
+    from uwsim.mission.field import load_field
+    from uwsim.mission.scoring import SCORE_ITEMS, unknown_scoring_values
+    from uwsim.verify.report import _assumption_section
+
+    text = _assumption_section()
+    for name in load_field("configs/fields/teknofest_2027.yaml").unknown_values():
+        assert f"`{name}`" in text, f"saha varsayımı {name} raporda yok"
+    for item in SCORE_ITEMS:
+        assert item.description in text, f"puan kalemi {item.key} raporda yok"
+    assert str(len(unknown_scoring_values())) in text
+    assert "varsayımdır" in text
+
+
 def test_command_without_a_thruster_bank_is_rejected(tmp_path):
     """Sessizce yok sayılmasın: `command=` verilip `thrusters=` unutulursa
     komut hiçbir şey yapmazdı ve bu fark edilmezdi."""

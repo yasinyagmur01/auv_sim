@@ -1095,7 +1095,7 @@ tek satırla kayıt altına alınır. En yeni kayıt en altta.
      sınırı, öteki sigma tabanlı) ve nominali kesin pozitif olmayan
      parametrede tanımsızdır.
 
-## Açık işler (kaldığı yer)
+## Üretim görev yolu (M10-M11'in kapanışı)
 
 199. **Filtre konfigürasyonu sensör dosyasından türetilir**
      (`eskf_config_from_sensors`). İki yerde ayrı ayrı yazılan bir sayı
@@ -1135,10 +1135,15 @@ tek satırla kayıt altına alınır. En yeni kayıt en altta.
      kestirilebilirdi). Doğru çözüm sapmaları duruma eklemek; o filtreyi
      büyütür ve ayrı bir iştir.
 
-     **DURUM: yarım.** `EskfEstimator.extra_sigma` yazıldı ve
-     güncellemelere bağlandı; `uwsim/mission/run.py` içinde sensör
-     dosyasının beyan ettiği sapmalardan **türetilmesi yazılmadı** ve
-     hiçbir ölçüm tekrarlanmadı. Sıradaki adım tam olarak bu.
+     **Düzeltmeden sonra ölçülen (aynı 600 s koşu):** red oranı
+     derinlik **%0.0**, DVL **%0.2**, manyetometre **%0.0**; yatay
+     konum hatası **0.55 m**; görev **370.66 s**'de tamamlanıyor,
+     218.8 s kalıyor, GP **100/100**, SP **36.47**. Test takımının
+     elle kurulmuş tutarlı sensörleriyle alınan sonuçtan (397.62 s,
+     SP 33.67) **daha iyi**, çünkü kapı artık hiçbir kanalı dışlamıyor.
+
+     Kapı kapatılmadı, yalnızca doğru beslendi: eşiğin kendisi (30)
+     değişmedi ve gerçek aykırı değerleri reddetmeye devam ediyor.
 
 203. **Derinlik sensörünün kol kolu da filtrede yok.** Dosya sensörü
      0.1 m önde beyan ediyor; 10° pitch'te 1.7 cm fark eder ve beyaz
@@ -1146,3 +1151,332 @@ tek satırla kayıt altına alınır. En yeni kayıt en altta.
      aile; karar 202'nin `extra_sigma` yolu bunu da kapatıyor ama
      **doğru çözüm H matrisine yönelimi katmaktır**, çünkü terim
      ölçülebilir, rastgele değil.
+
+204. **Sapma varsayımları tahmin değil ölçüm.** `extra_sigma`
+     hesabındaki eğim, ivme ve itki değerleri 150 saniyelik bir görev
+     koşusundan okundu: eğim p95 4.51° (rms 1.48°, maks 6.21°), ivme
+     p95 0.299 m/s² (rms 0.185), itki |X| rms 13.1 N / |Z| rms 14.9 N.
+     **p95 kullanılıyor**, çünkü σ terimi *çoğu zaman* kapsamak
+     zorunda: rms yarı zaman yetersiz kalır, maksimum her zaman
+     gereğinden karamsar olur.
+
+205. **Beyan edilmemiş sapma için kanal hiç görünmez.** Sıfır eklemek
+     de bir iddiadır ("bu sensörün sapması yok"); dosya öyle demiyorsa
+     kod da dememeli. Aynı gerekçeyle beyan edilmemiş IMU gürültüsü
+     hata veriyor: sıfır kabul etmek filtreye "IMU kusursuz" demek
+     olurdu ve kovaryans hiç büyümezdi.
+
+206. **Üretim yolu için ayrı test dosyası var**
+     (`tests/test_production_mission.py`). Kabul testleri kendi
+     tutarlı sensör takımını elle kuruyor ve bu doğru -- T29 beyan ile
+     gerçeğin eşleşmesini sınarken ikisini de elinde tutmak zorunda --
+     ama o yüzden **hiçbiri konfigürasyon dosyalarından koşan yolu
+     görmüyordu**. Kusur orada yaşıyordu. Ders testten daha genel:
+     test altyapısından çağrılabilen ama kullanıcının çağıramadığı bir
+     yetenek, pratikte olmayan bir yetenektir.
+
+207. **Testin boş olmadığı kilitlenme yeniden üretilerek gösterilir.**
+     `extra_sigma` boşaltılınca DVL red oranı %30'un üstüne çıkıyor ve
+     yatay sürüklenme 10 m'yi geçiyor; test bunu şart koşuyor. Eşik
+     %5 seçildi: reddetmeyi tamamen yasaklamak kapıyı anlamsız yapardı,
+     bir kanalın **sistematik** olarak dışlanması ise kusurdur.
+
+208. **Yatay hata bütçesinin tamamı manyetometre kalibrasyonunda.**
+     "Yatay hatayı nasıl azaltırız" sorusu dört seçenek ölçülerek
+     cevaplandı (tam 600 s görev, aynı tohum):
+
+     | değişiklik | yatay hata (son / maks / ort) | yaw rms |
+     |---|---|---|
+     | taban (dosyadaki beyanlar) | 0.552 / 0.578 / 0.439 m | 0.337° |
+     | manyetometre kalibre | **0.045 / 0.061 / 0.031 m** | **0.069°** |
+     | derinlik sensörü merkezde + kalibre | 0.561 / 0.589 / 0.447 m | 0.331° |
+     | ikisi birlikte | 0.040 / 0.065 / 0.029 m | 0.068° |
+
+     Manyetometre kalibrasyonu yatay hatayı **12 kat**, kerteriz hatasını
+     5 kat azaltıyor. Mekanizma zincir hâlinde: 390 nT kompanze edilmemiş
+     hard-iron -> 0.34° kerteriz hatası -> ölü hesapta yatay sürüklenme.
+     Derinlik sensörünün kol kolu ve kalibrasyon artığı yatay hataya
+     **hiç** dokunmuyor (0.552 -> 0.561, gürültü içinde): o terim dikey.
+
+209. **GPS yatay hatayı azaltmıyor, belirsizliği azaltıyor.** Yüzeye
+     çıkışlarda GPS bağlandığında nihai hata 0.552 -> 0.400 m iyileşirken
+     **maksimum hata kötüleşiyor** (0.578 -> 1.572 m) ve ortalama da
+     (0.439 -> 0.537 m). Nedeni dosyada yazılı: GPS 1.0 m beyaz + 1.5 m
+     ilintili hata beyan ediyor, yani bu DVL'nin 6 dakikalık ölü
+     hesabından **daha kötü**; düzeltme estimasyonu gürültülü ölçüme
+     doğru çekiyor. Kazanç başka yerde ve gerçek: `σ_p` 1.428 -> 0.262 m,
+     yani filtre nerede olduğunu **biliyor**. Görev kararı σ'ya baktığı
+     için bu değersiz değil, ama "GPS hatayı azaltır" cümlesi bu
+     konfigürasyonda yanlış. RTK sınıfı bir alıcı işareti çevirir.
+
+210. **Kalibrasyon mu kestirim mi: ikisi de doğru, maliyetleri farklı.**
+     Karar 208'in sonucuna iki yoldan varılır. (a) Göreve çıkmadan
+     manyetometreyi kalibre etmek: kod değişikliği yok, ölçülen kazanç
+     12 kat, ama her donanım değişikliğinde tekrarlanmak zorunda ve
+     sürüklenmeyi takip etmiyor. (b) Hard-iron'ı filtrenin durumuna
+     eklemek (15 -> 18 durum): kalibrasyon ritüeli gerekmez ve sürüklenme
+     de takip edilir, ama filtre büyür ve gözlemlenebilirliği manevraya
+     bağlıdır. Şu an (a) belgelenmiş durumda, (b) yapılmadı.
+
+## Hard-iron: kestirim mi kalibrasyon mu (ölçüldü)
+
+211. **Hard-iron sapması tercihe bağlı olarak duruma eklenebilir**
+     (`estimate_mag_bias`, 15 -> 18 durum). Kapalıyken filtre birebir
+     eski davranışı sürdürüyor; T29'un bütün ölçümleri o yola ait ve
+     geçerli kalıyor. Hata durumu boyu artık konfigürasyondan okunuyor
+     (`config.n_error`), sabitten değil.
+
+212. **Sapma kestirilirken manyetometre ölçümü normalize edilmez ve 3
+     serbestlik derecelidir.** Karar 91 ölçümü 2 dof ilan etmişti, çünkü
+     vektörün boyu yönelim hakkında bilgi taşımıyor. Sapma duruma
+     girdiğinde durum tersine döner: boyu bozan şey **tam olarak**
+     sapmadır, dolayısıyla boy artık `b_m` hakkında bilgi taşır. 2
+     dof'ta kalmak, sapmanın gözlemlenebilir olduğu yönü atmak olurdu.
+     Gözlemlenebilirlik dönmeye bağlı: araç yöneldikçe `Rᵀ·m_n` bir koni
+     tarar, `b_m` gövdede sabit kalır.
+
+213. **Kestirim tuttu ve ölçüldü.** Filtre sapmayı
+     `[352.1, −154.4, 208.4]` nT olarak buldu; gerçek statik hard-iron
+     `[300, −150, 200]` ve üstüne itici akımı kuplajı (itki |X| rms
+     13.1 N, |Z| rms 14.9 N ile yaklaşık `[+26, +13, −22]` nT) var.
+     Yani fazlalık `[+52, −4, +8]` kuplajın soğurulmuş kısmı.
+
+214. **Kalibrasyon kestirimden iyi, ikisi birlikte ikisinden de kötü.**
+     Tam 600 s görev, aynı tohum:
+
+     | seçenek | yatay hata (son / maks / ort) | yaw rms |
+     |---|---|---|
+     | taban | 0.552 / 0.578 / 0.439 m | 0.337° |
+     | yüzeyde GPS | 0.400 / 1.572 / 0.537 m | 0.337° |
+     | hard-iron kestirimi (kod) | 0.141 / 0.183 / 0.105 m | 0.115° |
+     | **manyetometre kalibre (tezgah)** | **0.111 / 0.156 / 0.091 m** | **0.081°** |
+     | kalibre + kestirim | 0.143 / 0.185 / 0.106 m | 0.113° |
+     | kalibre **ve** kuplaj giderilmiş | 0.045 / 0.061 / 0.031 m | 0.069° |
+
+     **Kestirim kalibrasyonun yerine geçer, yanına gelmez.** Kalibre bir
+     sensörde kestirimi açmak sonucu *kötüleştiriyor* (0.111 -> 0.143):
+     filtre hâlâ 52 nT'lik bir sapma kestirmeye çalışıyor (kuplajı
+     soğuruyor) ve ihtiyaç duyulmayan bir durumu eklemek doğruluktan
+     yiyor. Gereksiz durum bedava değildir.
+
+215. **Kalibrasyondan sonra kalan hatanın %60'ı itici akımı kuplajı.**
+     Yalnızca hard-iron sıfırlanınca 0.111 m, kuplaj da sıfırlanınca
+     0.045 m. Bu bir **donanım önerisidir**: manyetometreyi itici güç
+     kablolarından uzaklaştırmak ya da besleme çiftlerini burmak,
+     yazılımla elde edilebilecek her şeyden daha fazla kazandırıyor.
+     Simülasyonun donanım tasarımına söyleyecek sözü olduğu nokta burası.
+
+216. **Dönme yokken sapmanın yalnızca radyal bileşeni gözlemlenebilir ve
+     bu karar 212'nin tam gerekçesidir.** `b_m` bloğunun kovaryansının
+     özdeğerlerinin kökü dururken 0.004 / 0.944 / 0.950 çıkıyor: bir yön
+     çözülüyor, iki yön çözülmüyor. Çözülen yön tam olarak gövdedeki alan
+     doğrultusu -- hizalanma `|cos| = 0.999993`. Yani dönme olmadan
+     bilinebilen tek şey vektörün **boyu**, ki 2 dof'lu normalize
+     formülasyonun attığı bilgi tam olarak odur. Radyal bileşen 1 nT
+     hassasiyetle bulunuyor (323.5'e karşı 322.6 nT), teğet düzlemdeki
+     hata 180 nT kalıyor. Dönerken (0.3 rad/s yaw, 60 s) üç yön de
+     çözülüyor: `σ/σ₀` 0.008 / 0.007 / 0.005 ve kestirim
+     `[300.8, −150.5, 200.9]`.
+
+     Bu, gözlemlenebilirliğin varsayılmadığının da kanıtı: filtre hangi
+     yönü bilmediğini kovaryansında söylüyor ve test o yapıyı sınıyor,
+     yalnızca "sapma bulundu" demiyor.
+
+## M12'nin kalan parçası: dalga (T44-T46)
+
+217. **Dalga modeli Airy (birinci mertebe), uzun sırtlı ve sonlu su
+     derinliğinde.** SIM_SPEC_2 §5.2 kapsamı "yalnızca yüzeye yakın,
+     doğrusal dalga teorisi" olarak sınırlamıştı; sınır bir yere kadar
+     doğru çıktı ve bir yerde **yanlış** çıktı. "Yüzeye yakın"
+     kısıtlaması bırakıldı, çünkü ölçüm onun yanlış olduğunu gösteriyor:
+     6 s periyotlu ölü denizde 5 m derinlikte yörüngesel hız seyir
+     hızının %25.7'si. Sonlu derinlik formu (`cosh(k(d−z))/sinh(kd)`)
+     bu yüzden kullanılıyor; derin su formu (`exp(−kz)`) yalnızca
+     `k·d > 30` iken, hem gereksiz olduğu hem de `cosh` taşacağı için.
+
+     Modellenmeyenler açıkça: yönsel yayılma (deniz tek yönlü),
+     ikinci mertebe terimler (Stokes sürüklenmesi, set-down, kırılma),
+     dalga-akıntı etkileşimi. Stokes sürüklenmesi ölçüldü ve önemsiz
+     (10 s'de 0.07-0.23 m); T44 yörüngelerin kapalı olduğunu sınayarak
+     bu kapsam kararını sabitliyor.
+
+218. **Düzenli dalga, düzensiz denizin bir özel hâlidir; iki uygulama
+     yok.** `AiryWaves` dizi tabanlıdır ve N = 1 düzenli dalgayı verir.
+     Bu, karar 180'in (üniform akıntı `ShearCurrent`in özel hâli)
+     aynısıdır ve aynı gerekçeyle: iki ayrı kod yolu, ikisinden birinin
+     sessizce ayrışması demektir.
+
+     Spektrum ayrıklaştırmasında iki seçim ölçüldü ve kaydedildi:
+
+     * **Genlikler Hs'yi birebir koruyacak şekilde ölçeklenir.** Sonlu
+       frekans penceresi (`0.4-3.5·wp`) kuyruk enerjisini dışarıda
+       bırakır; ölçeklemeden `Hs = 0.5 m` beyan edip 0.47 m koşmak
+       olurdu. Beyan ile gerçeğin eşleşmesi karar 202'nin kuralı.
+       T44 bunu iki yerden sınıyor: bileşenlerden (`4·sqrt(m0)`) ve
+       1200 s'lik yüzey zaman serisinin değişintisinden (%5 içinde).
+     * **Frekanslar banda göre titretilir.** Eşit aralıklı frekanslar
+       deniz durumunu `2·pi/dw` saniyede tekrar ettirir: 24 bileşen ve
+       4 s tepe periyoduyla ~27 s, yani 600 s'lik bir görev aynı dalga
+       trenini 20 kere görür. Titretme tohumdan çekilir, dolayısıyla
+       determinizm kaybedilmez (T44 aynı tohumun aynı alanı verdiğini
+       sınıyor).
+
+219. **Dalga kuvveti ortam dosyasından kendiliğinden devreye girer.**
+     Kablo (karar 184) elle takılan bir `tau_ext` kaynağıdır; dalga
+     değildir. Fark şu: dalga aynı zamanda **sensörlerin** gördüğü bir
+     şey ve onlar ortamı doğrudan okuyor. Kuvvetin elle takılmasını
+     beklemek, dalgalı bir denizde basınç sensörü sallanan ama dalganın
+     itmediği bir araç üretirdi -- sessiz ve yanıltıcı. `Simulator`
+     yalnızca `sources` verilmediğinde ekler; elle verilen listeye
+     dokunulmaz, `sources=()` birebir boş kalır (T45, genişletilebilirlik
+     sözleşmesi).
+
+     **Toplu yol (M13) dalgayı tanımıyor ve bu yüzden durur.**
+     `BatchSimulator` da aynı ekleme işlemini yapıyor, ama `WaveForce`
+     `SUPPORTED_SOURCES` içinde olmadığı için denetim görünür bir hata
+     fırlatıyor. Dalgayı toplu yolda sessizce atlamak kampanya
+     sonuçlarını kimsenin farketmeyeceği biçimde yanlış yapardı
+     (karar 164'ün kuralı). Kampanyalar görev yolundan (tekil kapalı
+     döngü) geçtiği için bu bir kısıt değil, bir korumadır.
+
+220. **`waves.hs` ve `waves.tp` düz `Param`dır, nesne değil.** Deniz
+     durumu Monte Carlo kampanyasında ve duyarlılık çözümlemesinde
+     diğer parametreler gibi örneklenebilmek zorunda; bu yüzden
+     yükleyici yalnızca birim doğrulaması yapıyor ve modeli `build_env`
+     örneklenmiş değerlerden kuruyor. Spektrum adı, bileşen sayısı ve
+     tohum sayısal olmadığı için `extra["waves_options"]`da kalıyor.
+
+221. **Dalga kuvveti üç parçadır ve üçü ayrı ayrı sorulabilir.**
+
+     | parça | ifade | nerede baskın |
+     |---|---|---|
+     | bağıl batma | `tau_hs(z + eta) − tau_hs(z)` | yüzeyi kesen cisim |
+     | atalet (FK + ek kütle) | `(rho·V_sub·I + M_A)·a_w` | tam batık |
+     | sürükleme artışı | `D(nu_r)·nu_r − D(nu_r − v_w)·(nu_r − v_w)` | yörüngesel hız seyir hızına yakınken |
+
+     Üç ayrıntı kayda değer:
+
+     * **Kaldırma, ortalama seviyeye göre değil o andaki yüzeye göre
+       hesaplanıyor** (`h_etkin = z + eta`). Yüzeyi kesen bir cisimde
+       Froude-Krylov'un baskın parçası budur ve tam batmış hâlde tablo
+       doyduğu için **birebir sıfır** olur. T45 bunu su hattı alanı
+       formülüne (`rho·g·A_su·eta`) karşı ölçüyor.
+     * **Sürükleme bir fark olarak yazıldı.** Alternatif `Damping`
+       kaynağının argümanını değiştirmekti; o yol T6'dan T41'e kadar
+       her sönüm testinin anlamını değiştirirdi. Farkın bedeli fazladan
+       bir çıkarma; karşılığı mevcut davranışın birebir korunması.
+       T45 bunu en keskin yerden sınıyor: araç suyla birlikte
+       sürükleniyorsa toplam sönüm **tam** sıfır (atol 1e-14).
+     * **Atalet ve sürükleme ıslak hacim oranıyla ölçeklenir.**
+       Yüzeyin üstündeki bir araca dalga kuvveti uygulamak fiziksel
+       olmaz; oran tablodan gelir, tablo yoksa 1'dir (M0-M2 davranışı).
+
+     **Modellenmeyen:** dönel yörüngesel zorlama (dalga eğiminin
+     yarattığı doğrudan yalpa/baş vurma momenti). Moment yalnızca
+     `r_b × f` üzerinden geliyor. Dahası, HANDOVER §6 madde 6'nın
+     uyarısı **hâlâ geçerli**: su hattı doğrultma momenti yok
+     (karar 32, tablo fi = teta = 0'da üretiliyor). Yani dalganın
+     kuvveti doğru, yüzeydeki **yalpa cevabı** yaklaşıktır. Uyarı
+     kaldırılmadı, yeri değişti: artık "dalga yok" değil, "dalga var,
+     metasantrik cevap yok".
+
+222. **Derinlik sensörü dalga basıncını okuyor ve bu modelin en önemli
+     çıktısı.** `eta_din = a·cosh(k(d−z))/cosh(kd)·cos(theta)` okumaya
+     doğrudan eklenir. Ölçülen (20 m su, HANDOVER §6 tablosu birebir
+     üretildi):
+
+     | dalga | z = 0.15 m | z = 4 m | z = 5 m |
+     |---|---|---|---|
+     | H = 0.3 m, T = 3 s | ±0.140 m | ±0.025 m | ±0.016 m |
+     | H = 0.5 m, T = 4 s | ±0.241 m | ±0.091 m | ±0.071 m |
+     | H = 0.5 m, T = 6 s | ±0.246 m | ±0.161 m | ±0.144 m |
+
+     Yüzeye çıkış eşiği 0.35 m olduğu için bu, eşiğin %40-70'i kadar
+     bir salınımdır ve puanın 70'i (2 × 20 kare yüzeyi + 30 varış) o
+     karara bağlıdır. T46 oranı (`0.40 < salınım/eşik < 0.75`) bir
+     testle sabitliyor: model değişip salınım küçülürse yüzeye çıkış
+     kararı sahte bir güvenle kolaylaşır ve bunu kimse farketmez.
+
+     Sensör gövde orijninde değilse dalga fazı **onun** konumundan
+     okunuyor; dalga boyu ~25 m iken 6 m'lik bir kol 5 cm'den fazla
+     fark yapıyor (T46).
+
+223. **GPS yüzey kapısı o andaki serbest yüzeye göredir, ortalama
+     seviyeye göre değil.** Kapı `z_anten < −eta(t, x, y)` oldu; dalga
+     yoksa `eta = 0` ve kapı birebir eski `z_anten < 0` koşuluna iner.
+     Sonucu bir **kesinti**dir: tepe geçerken anten ıslanır, fix düşer
+     ve TTFF sayacı sıfırlanır. Ölçülen: H = 0.5 m, T = 4 s'de anten
+     ortalama seviyenin 10 cm üstünde tutulsa bile fix kesintili ve
+     TTFF = 1 s ile fix oranı %50'nin altında (T46).
+
+     Bu, `MissionSetup.gnss`in varsayılan olarak **kapalı** olmasının
+     gerekçesini de değiştiriyor. Eski gerekçe "dalga modeli olmadığı
+     için yüzeyde fix beklemek iyimser olurdu"ydu; artık dalga var,
+     yani gerekçe geçerliliğini yitirdi. Varsayılan yine açılmadı ama
+     nedeni başka: karar 214 **ölçtü** ki yüzeyde GPS en kötü yatay
+     hatayı 0.578 m'den 1.572 m'ye çıkarıyor. Yani varsayılanı kapalı
+     tutan şey artık bir eksiklik değil, bir ölçüm.
+
+224. **`sea.yaml`a dalga eklenmedi; `sea_wave.yaml` ayrı dosya.**
+     Mevcut ortam dosyasına dalga eklemek, ona dayanan her koşunun ve
+     karşılaştırmanın sonucunu sessizce değiştirirdi. İki dosya aynı
+     rho, g ve zemin derinliğini taşıyor; aralarındaki **tek** fark
+     `waves` bloğu, dolayısıyla "dalganın etkisi" ikisini koşup
+     çıkarmakla ölçülebiliyor. Meta veriye deniz durumu (tohum, Hs, Tp,
+     bileşen sayısı) yazılıyor; dalgasız koşularda anahtar **hiç**
+     eklenmiyor, yani eski `run_id`ler birebir aynı kalıyor.
+
+225. **HANDOVER §6'daki tablonun birebir üretilmesi bir çapraz
+     doğrulamadır.** O tablo bu kod yazılmadan önce, başka bir oturumda,
+     elle hesaplanmıştı. Model üç satırın dokuz hız değerini de 0.001
+     m/s içinde veriyor (`0.294 / 0.053 / 0.034`, `0.378 / 0.144 /
+     0.112`, `0.263 / 0.172 / 0.154`). M5'in kuralı buydu: bir değeri
+     iki bağımsız yoldan elde et. T44 o tabloyu testin içine sabit
+     olarak gömüyor.
+
+226. **Dalga göreve 20 puana mal oluyor ve mekanizma ölçüldü.** Tam
+     600 s görev, aynı tohum (1), aynı araç, aynı sensör takımı; tek
+     fark ortam dosyasının `waves` bloğu:
+
+     | ortam | GP | SP | bitiş | kaybedilen kalem |
+     |---|---|---|---|---|
+     | `sea.yaml` | 100/100 | 36.47 | 381.2 s | — |
+     | `sea_wave.yaml` | **80/100** | **29.91** | 375.6 s | Kare 2 içinde yüzeye çıkış |
+
+     Kaybın **nasıl** olduğu kabanın altında: araç kare 2'nin içinde
+     62.6 s geçirdi ve içindeyken en sığ **gerçek** derinliği
+     **0.384 m** oldu -- 0.35 m'lik eşiğin 3.4 cm üstünde. Kare 1 aynı
+     koşuda 0.305 m ile, yani 4.5 cm payla kazanıldı. Yani dalga puanı
+     kabaca değil, **santimetre mertebesinde** düşürüyor.
+
+     Yüzey penceresinde (t = 222-231 s) üç derinlik yan yana:
+
+     | büyüklük | minimum |
+     |---|---|
+     | gerçek z | 0.384 m |
+     | ölçülen z (dalga basıncıyla) | 0.352 m |
+     | kestirilen z (ESKF) | 0.319 m |
+
+     Eşik (0.35 m) tam bu üçünün **arasına** düşüyor. Görev durum
+     makinesi yüzeye çıkışı **kestirime** göre tamamlanmış sayıyor,
+     puan ise **gerçeğe** bakıyor; dalga ikisini 6.5 cm ayırdığı için
+     araç çukur fazında "yüzeye çıktım" deyip dalışa geçiyor, hiç
+     çıkmamış olarak. Ölçümün penceredeki **ortalama** hatası yalnızca
+     −0.002 m: bozan şey sapma değil, **minimumun dalga fazına
+     düşmesi**. HANDOVER §6 madde 6 bunu "basınç dalgalanması okumayı
+     eşiğin %40-70'i kadar salıyor" diye öngörmüştü; öngörü tuttu.
+
+     **Yüzeye çıkış hedefini düşürmek çözüm değil.** `surface_depth`
+     0.15 -> 0.05 m yapıldığında ulaşılan en sığ derinlik 0.384 ->
+     0.367 m oldu, puan yine gelmedi: 10 cm'lik komut değişikliği
+     1.7 cm kazandırıyor, çünkü tırmanışı bitiren şey hedef değil,
+     kestirimin eşiği geçmesi. Kaldıraç **karar kuralı**: yüzeye çıkış
+     kararına dalga payı koymak (eşik − ~0.2 m) ya da eşiğin altında
+     en az bir dalga periyodu kalmayı şart koşmak. İkisi de görev
+     mantığı değişikliğidir, dalga modelinin parçası değil; bu yüzden
+     burada **yapılmadı**, ölçülüp kaydedildi.
+
+     **Uyarı:** bu tek tohumun sonucudur. "Dalga ortalama kaç puan
+     düşürüyor" sorusu M11 kampanyasıyla (çok tohum, örneklenmiş Hs)
+     sorulmalı; `waves.hs` tam bu yüzden örneklenebilir bir parametre
+     (karar 220).

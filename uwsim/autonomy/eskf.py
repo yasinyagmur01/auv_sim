@@ -46,7 +46,11 @@ IDX_THETA = slice(3, 6)
 IDX_V = slice(6, 9)
 IDX_BG = slice(9, 12)
 IDX_BA = slice(12, 15)
+#: Manyetometre hard-iron sapması; yalnızca `estimate_mag_bias` açıkken.
+IDX_BM = slice(15, 18)
 N_ERROR = 15
+#: Hard-iron kestirimi açıkken hata durumu boyu.
+N_ERROR_MAG = 18
 
 ERROR_NAMES = (
     "dp_x",
@@ -133,6 +137,16 @@ class EskfConfig:
         accel_bias_density: İvmeölçer bias rastgele yürüyüşü (m/s³/√Hz).
         p0_*: Başlangıç kovaryansının köşegen blokları (standart sapma).
         gravity: Yerçekimi büyüklüğü (m/s²); NED'de `g_n = [0, 0, +g]`.
+        estimate_mag_bias: Manyetometre hard-iron sapmasını **duruma
+            ekler** (15 -> 18 durum). Kapalıyken filtre birebir eski
+            davranışı sürdürür; T29'un bütün ölçümleri o yola ait.
+            Açıkken manyetometre güncellemesi normalize **edilmez**
+            (3 serbestlik derecesi): vektörün boyu artık bilgi taşıyor,
+            çünkü sapma tam olarak boyu bozan şeydir (karar 211).
+        p0_mag_bias: Hard-iron başlangıç belirsizliği, alanla **aynı
+            birimde** (nT). Karar 128'in birim tuzağı burada da geçerli.
+        mag_bias_density: Hard-iron rastgele yürüyüşü (birim/√s).
+            Sıcaklıkla ve itici akımıyla yavaş değişir.
     """
 
     gyro_density: float = 2.0e-4
@@ -145,6 +159,14 @@ class EskfConfig:
     p0_gyro_bias: float = np.deg2rad(0.5)
     p0_accel_bias: float = 0.02
     gravity: float = 9.81
+    estimate_mag_bias: bool = False
+    p0_mag_bias: float = 500.0
+    mag_bias_density: float = 1.0
+
+    @property
+    def n_error(self) -> int:
+        """Hata durumu boyu: 15, hard-iron kestirimi açıkken 18."""
+        return N_ERROR_MAG if self.estimate_mag_bias else N_ERROR
 
     def initial_covariance(self) -> np.ndarray:
         d = np.concatenate(
@@ -156,6 +178,8 @@ class EskfConfig:
                 np.full(3, self.p0_accel_bias**2),
             ]
         )
+        if self.estimate_mag_bias:
+            d = np.concatenate([d, np.full(3, self.p0_mag_bias**2)])
         return np.diag(d)
 
     def process_noise(self, dt: float) -> np.ndarray:
@@ -175,6 +199,8 @@ class EskfConfig:
                 np.full(3, self.accel_bias_density**2 * dt),
             ]
         )
+        if self.estimate_mag_bias:
+            d = np.concatenate([d, np.full(3, self.mag_bias_density**2 * dt)])
         return np.diag(d)
 
 
@@ -187,10 +213,18 @@ class NominalState:
     v_n: np.ndarray = field(default_factory=lambda: np.zeros(3))
     b_g: np.ndarray = field(default_factory=lambda: np.zeros(3))
     b_a: np.ndarray = field(default_factory=lambda: np.zeros(3))
+    #: Manyetometre hard-iron sapması (alanla aynı birimde). Yalnızca
+    #: `estimate_mag_bias` açıkken güncellenir.
+    b_m: np.ndarray = field(default_factory=lambda: np.zeros(3))
 
     def copy(self) -> NominalState:
         return NominalState(
-            self.p_n.copy(), self.q.copy(), self.v_n.copy(), self.b_g.copy(), self.b_a.copy()
+            self.p_n.copy(),
+            self.q.copy(),
+            self.v_n.copy(),
+            self.b_g.copy(),
+            self.b_a.copy(),
+            self.b_m.copy(),
         )
 
     @property
@@ -290,7 +324,7 @@ class Eskf:
         self.nominal.q = quat_normalize(quat_multiply(self.nominal.q, quat_from_rotvec(w * dt)))
 
         # Hata durumu geçiş matrisi (Solà, yerel yönelim hatası).
-        f = np.eye(N_ERROR)
+        f = np.eye(self.config.n_error)
         f[IDX_P, IDX_V] = np.eye(3) * dt
         f[IDX_THETA, IDX_THETA] = exp_so3(-w * dt)
         f[IDX_THETA, IDX_BG] = -np.eye(3) * dt
@@ -326,7 +360,7 @@ class Eskf:
         k = self.p @ h.T @ np.linalg.inv(s)
         delta = k @ y
         # Joseph biçimi: simetri ve pozitif tanımlılık sayısal olarak korunur.
-        a = np.eye(N_ERROR) - k @ h
+        a = np.eye(self.config.n_error) - k @ h
         self.p = a @ self.p @ a.T + k @ r_cov @ k.T
         self.p = 0.5 * (self.p + self.p.T)
         self._inject(delta)
@@ -345,6 +379,8 @@ class Eskf:
         self.nominal.v_n = self.nominal.v_n + delta[IDX_V]
         self.nominal.b_g = self.nominal.b_g + delta[IDX_BG]
         self.nominal.b_a = self.nominal.b_a + delta[IDX_BA]
+        if self.config.estimate_mag_bias:
+            self.nominal.b_m = self.nominal.b_m + delta[IDX_BM]
         self.nominal.q = quat_normalize(
             quat_multiply(self.nominal.q, quat_from_rotvec(delta[IDX_THETA]))
         )
@@ -353,7 +389,7 @@ class Eskf:
 
     def update_depth(self, depth: float, sigma: float, gate: float | None = 25.0):
         """Basınç sensörü: `z = p_n[2]`."""
-        h = np.zeros((1, N_ERROR))
+        h = np.zeros((1, self.config.n_error))
         h[0, 2] = 1.0
         return self._update("depth", [float(depth) - self.nominal.p_n[2]], h, [[sigma**2]], gate)
 
@@ -370,7 +406,7 @@ class Eskf:
         """
         rot = self.nominal.rotation
         predicted = rot.T @ self.nominal.v_n
-        h = np.zeros((3, N_ERROR))
+        h = np.zeros((3, self.config.n_error))
         h[:, IDX_THETA] = skew(predicted)
         h[:, IDX_V] = rot.T
         sig = np.atleast_1d(np.asarray(sigma, dtype=float))
@@ -426,17 +462,56 @@ class Eskf:
                 f"Devam etmek kovaryansı tekilleştirir ve filtre aşırı güvenir."
             )
 
+        if self.config.estimate_mag_bias:
+            return self._update_magnetometer_with_bias(
+                measured, reference, sig_check, gate, meas_norm
+            )
+
         basis = tangent_basis(predicted)  # (2, 3)
-        h = np.zeros((2, N_ERROR))
+        h = np.zeros((2, self.config.n_error))
         h[:, IDX_THETA] = basis @ skew(predicted)
         variance = (sig_check[0] ** 2) if sig_check.size == 1 else float(np.mean(sig_check**2))
         r_cov = np.eye(2) * variance
         innovation = basis @ (unit - predicted)
         return self._update("mag", innovation, h, r_cov, gate)
 
+    def _update_magnetometer_with_bias(self, measured, reference, sigma, gate, meas_norm):
+        """Hard-iron duruma dahilken manyetometre: `m_b = Rᵀ·m_n + b_m`.
+
+        **Normalize edilmez ve ölçüm 3 serbestlik derecelidir.** Karar 91
+        ölçümü 2 dof ilan etmişti, çünkü vektörün boyu yönelim hakkında
+        bilgi taşımıyor. Sapma duruma girdiğinde durum değişiyor: boyu
+        bozan şey **tam olarak** sapmadır, dolayısıyla boy artık `b_m`
+        hakkında bilgi taşır. 2 dof'ta kalmak, sapmanın gözlemlenebilir
+        olduğu yönü atmak olurdu.
+
+        Gözlemlenebilirlik dönmeye bağlıdır: araç yöneldikçe `Rᵀ·m_n` bir
+        koni tarar, `b_m` ise gövdede sabit kalır. Hiç dönmeyen bir araçta
+        ikisi ayrıştırılamaz ve kovaryans büyümeye devam eder -- filtre
+        bunu kendisi söyler, varsayım gerekmez.
+
+        σ burada **alanın birimindedir** (nT), 2 dof yolundaki `σ/|m|`
+        değil: orada ölçüm birim vektöre indirgendiği için σ da
+        ölçeklenmek zorundaydı. İki yolun aynı σ'yı almasını sağlamak
+        için 1'in altındaki değerler alan birimine geri ölçeklenir;
+        gerçek bir manyetometrede nT cinsinden σ daima 1'in üstündedir.
+        """
+        rot = self.nominal.rotation
+        rotated = rot.T @ np.asarray(reference, dtype=float).reshape(3)
+        predicted = rotated + self.nominal.b_m
+        h = np.zeros((3, self.config.n_error))
+        h[:, IDX_THETA] = skew(rotated)
+        h[:, IDX_BM] = np.eye(3)
+        sig = np.atleast_1d(np.asarray(sigma, dtype=float))
+        if float(np.max(sig)) < 1.0:
+            sig = sig * float(meas_norm)
+        r_cov = np.diag(np.full(3, sig[0] ** 2) if sig.size == 1 else sig**2)
+        innovation = np.asarray(measured, dtype=float).reshape(3) - predicted
+        return self._update("mag", innovation, h, r_cov, gate)
+
     def update_gnss(self, p_xy, sigma, gate: float | None = 25.0):
         """GNSS yatay konum. Dikey bileşen **yok** (karar 90)."""
-        h = np.zeros((2, N_ERROR))
+        h = np.zeros((2, self.config.n_error))
         h[0, 0] = 1.0
         h[1, 1] = 1.0
         sig = np.atleast_1d(np.asarray(sigma, dtype=float))
@@ -453,14 +528,14 @@ class Eskf:
         araç aslında hareket ederken uygulanırsa filtre tutarsızlaşır, o
         yüzden çağıran koşulu kanıtlamak zorundadır.
         """
-        h = np.zeros((3, N_ERROR))
+        h = np.zeros((3, self.config.n_error))
         h[:, IDX_V] = np.eye(3)
         return self._update("zupt", -self.nominal.v_n, h, np.eye(3) * sigma**2, gate)
 
     # --- çıktılar ----------------------------------------------------------
 
     def sigma(self) -> np.ndarray:
-        """Hata durumunun standart sapmaları (15,)."""
+        """Hata durumunun standart sapmaları (15, ya da 18)."""
         return np.sqrt(np.clip(np.diag(self.p), 0.0, None))
 
     def position_sigma(self) -> np.ndarray:
@@ -475,7 +550,7 @@ class Eskf:
         """
         from uwsim.core.frames import quat_multiply as qm
 
-        error = np.zeros(N_ERROR)
+        error = np.zeros(self.config.n_error)
         error[IDX_P] = np.asarray(true_p_n, dtype=float) - self.nominal.p_n
         error[IDX_V] = np.asarray(true_v_n, dtype=float) - self.nominal.v_n
         q_hat = self.nominal.q

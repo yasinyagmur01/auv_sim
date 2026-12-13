@@ -10,8 +10,16 @@ olmaması (TTFF) doğrudan puana yazılır, çünkü `SP = GP × (kalan/600)`.
 
        z_anten = (p_n + R(q)·r_gps)[2]
 
-   ve fix ancak `z_anten < 0` (NED'de negatif z = su üstü) iken mümkündür.
-   Araç yatıkken anten suya girebilir: kapı yönelime bağlıdır.
+   ve fix ancak `z_anten < −η(t, x, y)` iken mümkündür: NED'de negatif z
+   su üstüdür ama "su üstü"nün sınırı **o andaki serbest yüzeydir**,
+   ortalama seviye değil. Dalga yoksa η = 0 ve kapı birebir eski
+   `z_anten < 0` koşuluna iner. Araç yatıkken anten suya girebilir:
+   kapı yönelime de bağlıdır.
+
+   Dalganın buradaki sonucu bir **kesinti**dir: tepe geçerken anten
+   ıslanır, fix düşer ve yüzeyde kalma süresi sayacı (TTFF) sıfırlanır
+   (karar 223). Yarım metrelik bir deniz, 0.35 m'lik yüzeye çıkış
+   eşiğiyle birlikte tam bu yüzden puana yazılır.
 2. **TTFF (fix süresi).** Yüzeye çıktıktan sonra `ttff` saniye boyunca fix
    yoktur. Suya girince sayaç sıfırlanır: her yüzeye çıkış bedeli yeniden
    öder. `warm_ttff` sıcak başlatma için kullanılır (kısa süre su altında
@@ -39,6 +47,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from uwsim.core.bus import Measurement
+from uwsim.environment.waves import surface_depth
 
 
 @dataclass
@@ -90,11 +99,23 @@ class Gnss:
     def dt(self) -> float:
         return 1.0 / float(self.rate_hz)
 
+    def antenna_position(self, truth) -> np.ndarray:
+        """Antenin NED konumu (m). Dalga yükselmesi yatay konuma bağlı."""
+        p_n = np.asarray(truth.p_n, dtype=float).reshape(3)
+        if not self.position.any():
+            return p_n
+        return p_n + truth.rotation @ self.position
+
     def antenna_depth(self, truth) -> float:
-        """Antenin derinliği (m, NED +z). Negatifse su üstünde."""
+        """Antenin derinliği (m, NED +z). Negatifse ortalama seviyenin üstünde."""
         if not self.position.any():
             return float(truth.depth)
-        return float((np.asarray(truth.p_n, dtype=float) + truth.rotation @ self.position)[2])
+        return float(self.antenna_position(truth)[2])
+
+    def is_dry(self, t: float, truth, env) -> bool:
+        """Anten o anda sudan çıkmış mı? Kapı serbest yüzeye göredir."""
+        p_ant = self.antenna_position(truth)
+        return bool(float(p_ant[2]) < surface_depth(env, t, p_ant))
 
     def _advance_error(self, dt: float, rng) -> np.ndarray:
         """Gauss-Markov ilintili hatayı bir adım ilerletir."""
@@ -108,7 +129,7 @@ class Gnss:
         dt = self.dt if self._last_t is None else max(float(t) - self._last_t, 0.0)
         self._last_t = float(t)
 
-        above = self.antenna_depth(truth) < 0.0
+        above = self.is_dry(t, truth, env)
         if above:
             if self._surface_since is None:
                 # Yeni yüzeye çıkış: su altında ne kadar kalındığına göre

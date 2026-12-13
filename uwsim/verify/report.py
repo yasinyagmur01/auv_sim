@@ -9,6 +9,7 @@ Kullanım:
 from __future__ import annotations
 
 import argparse
+import math
 import platform
 import sys
 from pathlib import Path
@@ -354,6 +355,140 @@ def _sensitivity_conclusion(study) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _wave_section() -> str:
+    """Dalga alanını kapalı çözüme ve elle hesaplanmış tabloya karşı ölçer.
+
+    Bu bölümün varlık gerekçesi M5'in kuralıdır: bir değeri iki bağımsız
+    yoldan elde et. Aşağıdaki hız değerleri dalga kodu yazılmadan önce,
+    başka bir oturumda, Airy teorisiyle **elle** hesaplanmıştı
+    (HANDOVER §6 madde 6). Rapor ikisini yan yana basıyor.
+    """
+    from uwsim.environment.waves import AiryWaves, jonswap_waves, wave_number
+
+    g, depth = 9.81, 20.0
+    #: (H, T, elle hesaplanmış hızlar z = 0.15 / 4 / 5 m)
+    hand = (
+        (0.3, 3.0, (0.294, 0.053, 0.034)),
+        (0.5, 4.0, (0.378, 0.144, 0.112)),
+        (0.5, 6.0, (0.263, 0.172, 0.154)),
+    )
+    rows = []
+    worst = 0.0
+    for height, period, expected in hand:
+        wf = AiryWaves.regular(height=height, period=period, water_depth=depth, g=g)
+        got = [float(wf.state(0.0, [0.0, 0.0, z]).velocity_n[0]) for z in (0.15, 4.0, 5.0)]
+        worst = max(worst, max(abs(a - b) for a, b in zip(got, expected, strict=True)))
+        head = float(wf.state(0.0, [0.0, 0.0, 0.15]).head)
+        rows.append(
+            [
+                f"H={height} m, T={period} s",
+                f"{float(wf.wavelength()[0]):.1f}",
+                " / ".join(f"{v:.3f}" for v in got),
+                " / ".join(f"{v:.3f}" for v in expected),
+                f"±{head:.3f}",
+            ]
+        )
+
+    lines = [
+        "Airy doğrusal dalga, sonlu su derinliği (d = 20 m). Yörüngesel hız",
+        "genliği üç derinlikte (z = 0.15 / 4 / 5 m) ve derinlik okumasının",
+        "salınımı (z = 0.15 m):",
+        "",
+        _table(
+            ["dalga", "dalga boyu (m)", "model (m/s)", "elle (m/s)", "derinlik salınımı (m)"],
+            rows,
+        ),
+        "",
+        f"En büyük sapma **{worst:.4f} m/s** (elle hesap iki ondalığa yuvarlanmıştı,",
+        "yani sapmanın tamamı yuvarlamayla açıklanıyor).",
+        "",
+        "Dağılım bağıntısının (`w² = g·k·tanh(k·d)`) artığı:",
+        "",
+    ]
+    res_rows = []
+    for period in (1.0, 2.0, 4.0, 8.0, 16.0):
+        omega = 2.0 * math.pi / period
+        for d in (2.0, 20.0):
+            k = wave_number(omega, d, g)
+            kd = k * d
+            tanh = 1.0 if kd > 30.0 else math.tanh(kd)
+            residual = abs(g * k * tanh - omega * omega) / (omega * omega)
+            res_rows.append([f"{period:g}", f"{d:g}", f"{k:.6f}", f"{kd:.2f}", f"{residual:.1e}"])
+    lines += [
+        _table(["T (s)", "d (m)", "k (1/m)", "k·d", "bağıl artık"], res_rows),
+        "",
+        "Yüzeye çıkış eşiği **0.35 m**: yukarıdaki salınımlar eşiğin",
+        "%40-70'i kadar. Puanın 70'i (2 × 20 kare yüzeyi + 30 varış) bu",
+        "karara bağlı olduğu için dalga modeli bir süs değil (karar 222).",
+        "",
+    ]
+
+    # Spektrum ayrıklaştırması Hs'yi korumalı.
+    spec_rows = []
+    for n in (4, 8, 16, 24, 48):
+        wf = jonswap_waves(hs=0.5, tp=4.0, water_depth=depth, g=g, n_components=n, seed=7)
+        spec_rows.append([str(n), f"{wf.hs:.6f}", f"{abs(wf.hs - 0.5) / 0.5:.1e}"])
+    lines += [
+        "JONSWAP ayrıklaştırması (Hs = 0.5 m, Tp = 4 s) bileşen sayısından",
+        "bağımsız olarak Hs'yi korur -- genlikler bu amaçla ölçekleniyor",
+        "(karar 218):",
+        "",
+        _table(["bileşen", "Hs (m)", "bağıl hata"], spec_rows),
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _assumption_section() -> str:
+    """Varsayım olan her değeri **adıyla** listeler.
+
+    Bir raporun en kolay yanlış okunduğu yer, ölçüm ile varsayımın aynı
+    tabloda yan yana durduğu yerdir. Bu bölüm yalnızca `TBD` işaretli
+    olanları, yani şartname açıklanınca değişecek olanları basıyor.
+    Liste elle tutulmuyor: kodun kendi `unknown_*` işlevlerinden geliyor,
+    böylece yeni bir varsayım eklendiğinde rapora kendiliğinden giriyor.
+    """
+    from uwsim.mission.field import load_field
+    from uwsim.mission.scoring import score_table, unknown_scoring_values
+
+    lines = [
+        "Aşağıdaki değerler **ölçüm değil varsayımdır** ve şartname",
+        "açıklandığında güncellenecektir. Liste kodun kendi `unknown_*`",
+        "işlevlerinden üretiliyor, elle tutulmuyor.",
+        "",
+        "### Saha geometrisi",
+        "",
+    ]
+    try:
+        unknown_field = load_field("configs/fields/teknofest_2027.yaml").unknown_values()
+    except (FileNotFoundError, OSError) as exc:  # saha dosyası yoksa sessiz kalma
+        lines.append(f"saha dosyası okunamadı: {exc}")
+    else:
+        if unknown_field:
+            lines.append(", ".join(f"`{name}`" for name in sorted(unknown_field)))
+        else:
+            lines.append("Hepsi kaynaklandırılmış.")
+
+    lines += ["", "### Puan kalemleri", ""]
+    unknown_score = unknown_scoring_values()
+    rows = score_table()
+    lines += [
+        "| kalem | puan | tür | kaynak |",
+        "|---|---|---|---|",
+    ]
+    for row in rows:
+        lines.append(
+            f"| {row['description']} | {row['points']:.0f} | "
+            f"{row['kind'].upper()} | {row['source']} |"
+        )
+    lines += [
+        "",
+        f"Toplamlar şartnameden; **kalem dağılımı çıkarımdır** "
+        f"({len(unknown_score)} kalem `TBD` işaretli, karar 176).",
+        "",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def build_report(n_samples: int = 24) -> str:
     """Rapor metnini üretir."""
     parts = [
@@ -398,7 +533,13 @@ def build_report(n_samples: int = 24) -> str:
         "## 5. Duyarlılık analizi (SIM_SPEC 8.3)",
         "",
         _sensitivity_section(n_samples),
-        "## 6. Yeniden üretme",
+        "## 6. Dalga alanı (M12) -- çift doğrulama",
+        "",
+        _wave_section(),
+        "## 7. Varsayımlar (ölçüm olmayan her değer)",
+        "",
+        _assumption_section(),
+        "## 8. Yeniden üretme",
         "",
         "```powershell",
         "python -m uwsim.verify.report",

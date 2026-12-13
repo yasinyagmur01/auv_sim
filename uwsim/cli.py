@@ -26,6 +26,7 @@ from uwsim import SOURCE_TAG, __version__
 from uwsim.core.simulator import ALL_DOF, HEAVE_ONLY, SURGE_ONLY, Simulator
 from uwsim.core.state import State
 from uwsim.environment.environment import build_env
+from uwsim.environment.waves import wave_from_env
 from uwsim.io.logger import write_run
 from uwsim.params.loader import build_vehicle, load_env_spec, load_vehicle_spec
 from uwsim.params.sampling import make_rng, sample_spec
@@ -76,6 +77,14 @@ def _report(vehicle, env, seed) -> None:
     print(f"  g             : {env.g:.4f} m/s^2")
     print(f"  akıntı (NED)  : {env.current_n}")
     print(f"  zemin derinl. : {env.flat_depth if env.flat_depth is not None else 'tanımsız'}")
+    wave_field = wave_from_env(env)
+    if wave_field is not None:
+        d = wave_field.describe()
+        print(
+            f"  dalga         : {d.get('kind', '?')}  Hs={d['hs']:.3f} m  "
+            f"T={d['period_range'][0]:.2f}-{d['period_range'][1]:.2f} s  "
+            f"yön={d['direction_deg']} deg  n={d['n_components']}"
+        )
     print(f"araç            : {vehicle.name}  hash={vehicle.config_hash[:12]}")
     print(f"  kütle         : {vehicle.mass:.4f} kg")
     print(f"  hacim         : {vehicle.volume:.6f} m^3")

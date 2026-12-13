@@ -479,14 +479,14 @@ Kampanya koşucusu: `n_seed` tohum × parametre belirsizliği (M5'in
 | **Kablo** (`τ_ext`) | HANDOVER §6'da "muhtemelen en büyük bozucu" ve SIM_SPEC 8.3'ün listesinde **hiç yok** — belgelenmiş bir şartname boşluğu. 50 m kablo, akıntıda. Topaklanmış kütle zinciri. | durağan hâlde zincir **analitik katenere** yakınsar (T39) |
 | **Akıntı profili** | şu an üniform ve sabit (karar 31). Derinliğe bağlı profil + zamanla değişim (gust). | profil sabite indirgenince mevcut T6 birebir geçmeli (T41) |
 | **Eğimli/engebeli zemin** | şartname 4.2.1. Yükseklik haritası. | altimetre huzme konisi içinde en kısa dönüşü okur (T40) |
-| **Dalga** | yüzeye çıkış fazları ve GPS fix kesintisi için yörüngesel hız. | kapsamı sınırlı: yalnızca yüzeye yakın, doğrusal dalga teorisi |
+| **Dalga** | yüzeye çıkış fazları ve GPS fix kesintisi için yörüngesel hız. | Airy alanı kapalı çözüme ve elle hesaplanmış tabloya karşı (T44), kuvvet su hattı formülüne karşı (T45), sensör etkisi (T46) |
 
 Kablo için şablon hazır: `tests/test_extensibility.py` basit bir `τ_ext`
 kaynağını `uwsim` içinde **tek satır değiştirmeden** takıyor ve kuvvet
 dökümünde, CSV'de, meta veride ve güç denetiminde doğru göründüğünü
 kanıtlıyor. Gerçek model o kalıba oturur.
 
-**M12 kabul kriterleri:** T39, T40, T41.
+**M12 kabul kriterleri:** T39, T40, T41 + dalga için T44, T45, T46.
 
 ### 5.3 Performans (M13) — M11'den önce gerekli
 
@@ -584,7 +584,7 @@ bozamaz. Yeni testler:
 | **M10** | Güdüm + görev durum makinesi + saha + tespit vekili | T33–T35 | orta | M9b |
 | **M13** | Performans (topluluk vektörizasyonu), paralel koşu, gerçek zamanlı kip + köprü arayüzü | T42, T43 | orta | M6a |
 | **M11** | Puanlama + Monte Carlo kampanyası + puan üzerinde Sobol | T36–T38 | orta | M10, M13 |
-| **M12** | Kablo, akıntı profili, eğimli zemin, dalga | T39–T41 | **büyük** | M6b |
+| **M12** | Kablo, akıntı profili, eğimli zemin, dalga | T39–T41, T44–T46 | **büyük** | M6b |
 
 **Kritik yol:** M6a → M6b → M9 → M9b → M10 → M11.
 M7 → M8 kolu M6b ile paralel yürüyebilir (M8 gerçek durumla çalıştığı için

@@ -168,11 +168,13 @@ class EskfEstimator:
                 # ölçeğe indir: birim vektördeki açısal gürültü σ/|m|.
                 sigma = mag.sigma if mag.sigma is not None else np.full(3, 0.01 * norm)
                 sigma = self._sigma("mag", np.broadcast_to(np.atleast_1d(sigma), (3,)))
-                self.filter.update_magnetometer(
-                    measured,
-                    self.field_n,
-                    np.maximum(np.atleast_1d(sigma) / norm, 1e-9),
-                )
+                if self.filter.config.estimate_mag_bias:
+                    # 3 dof yolunda ölçüm normalize edilmiyor, σ da alan
+                    # biriminde kalıyor (bkz. `_update_magnetometer_with_bias`).
+                    scaled = np.maximum(np.atleast_1d(sigma), 1e-9)
+                else:
+                    scaled = np.maximum(np.atleast_1d(sigma) / norm, 1e-9)
+                self.filter.update_magnetometer(measured, self.field_n, scaled)
 
         gnss = self._fresh(bus, self.gnss_channel)
         if gnss is not None:
@@ -262,6 +264,7 @@ class EskfEstimator:
             "nav.euler": euler_from_quat(self.filter.nominal.q),
             "nav.b_g": self.filter.nominal.b_g.copy(),
             "nav.b_a": self.filter.nominal.b_a.copy(),
+            "nav.b_m": self.filter.nominal.b_m.copy(),
             "nav.sigma_p": sigma[0:3],
             "nav.sigma_theta": sigma[3:6],
             "nav.sigma_v": sigma[6:9],

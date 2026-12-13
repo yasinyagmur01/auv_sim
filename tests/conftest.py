@@ -60,7 +60,7 @@ rho: {{value: {rho}, unit: kg/m^3, source: "test"}}
 g:   {{value: {g}, unit: m/s^2, source: "test"}}
 current_n: {{value: {current}, unit: m/s, source: "test"}}
 seabed: {{flat_depth: {{value: 20.0, unit: m, source: "test"}}}}
-"""
+{extra}"""
 
 
 def write_vehicle(
@@ -94,10 +94,16 @@ def write_vehicle(
     return path
 
 
-def write_env(tmp_path, name="test_env", rho=1000.0, g=9.81, current="[0.0, 0.0, 0.0]"):
-    """Test ortam YAML'ı yazar ve yolunu döner."""
+def write_env(tmp_path, name="test_env", rho=1000.0, g=9.81, current="[0.0, 0.0, 0.0]", extra=""):
+    """Test ortam YAML'ı yazar ve yolunu döner.
+
+    `extra`, dosyanın sonuna eklenen ham YAML (ör. `waves:` bloğu).
+    """
     path = tmp_path / f"{name}.yaml"
-    path.write_text(ENV_TEMPLATE.format(name=name, rho=rho, g=g, current=current), encoding="utf-8")
+    path.write_text(
+        ENV_TEMPLATE.format(name=name, rho=rho, g=g, current=current, extra=extra),
+        encoding="utf-8",
+    )
     return path
 
 

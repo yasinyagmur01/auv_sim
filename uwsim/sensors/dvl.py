@@ -38,6 +38,7 @@ from uwsim.core.bus import Measurement
 from uwsim.core.frames import cross3
 from uwsim.core.simulator import relative_velocity
 from uwsim.environment.seabed import seabed_from_env
+from uwsim.environment.waves import fluid_velocity_n
 
 #: Janus düzeninde dört huzmenin azimutları (rad).
 JANUS_AZIMUTHS = (math.pi / 4.0, 3 * math.pi / 4.0, 5 * math.pi / 4.0, 7 * math.pi / 4.0)
@@ -138,7 +139,11 @@ class Dvl:
             kind = "ground"
             used = in_gate
         elif self.allow_water_track:
-            nu_r = relative_velocity(truth.nu, truth.q, env.current_n, r_mat=truth.rotation)
+            # Su kilidi suya göre hız okur: akıntı **ve** dalganın
+            # yörüngesel hızı birlikte (fluid_velocity_n). Dalgasız
+            # ortamda bu birebir env.current_n'dir.
+            fluid = fluid_velocity_n(env, t, truth.p_n)
+            nu_r = relative_velocity(truth.nu, truth.q, fluid, r_mat=truth.rotation)
             v_ref = nu_r[0:3] + lever
             kind = "water"
             used = np.ones(len(ranges), dtype=bool)

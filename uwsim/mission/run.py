@@ -18,6 +18,7 @@ kaynak dosyadır.
 from __future__ import annotations
 
 import dataclasses
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -65,9 +66,17 @@ class MissionSetup:
             gövdesinde gölgeliyor; bu yüzden varsayılanlar tam adla
             (`dataclasses.field(...)`) veriliyor. İlk yazımda bu
             gölgeleme sınıf kurulurken `TypeError` veriyordu.
+        estimate_mag_bias: Manyetometre hard-iron sapmasını duruma ekler
+            (karar 211). Açıkken `extra_sigma["mag"]` **düşürülür**:
+            sapma artık kestiriliyor, ölçüm kovaryansına gömülmüyor.
         gnss: GPS düzeltmesi filtreye bağlanır mı. Varsayılan **hayır**:
-            araç görevin tamamını su altında geçiriyor ve yüzeydeyken de
-            fix beklemek dalga modeli olmadığı için iyimser olurdu.
+            araç görevin tamamını su altında geçiriyor. Eski gerekçe
+            "yüzeyde fix beklemek dalga modeli olmadığı için iyimser
+            olurdu"ydu; dalga artık modellendi (karar 217-225) ve
+            `env=configs/environments/sea_wave.yaml` ile açılıyor, yani
+            gerekçe değişti: karar 214 **ölçtü** ki yüzeyde GPS en kötü
+            yatay hatayı 0.578 m'den 1.572 m'ye çıkarıyor. Varsayılanı
+            kapalı tutan şey artık bir eksiklik değil, bir ölçüm.
     """
 
     vehicle: str = DEFAULT_VEHICLE
@@ -83,6 +92,7 @@ class MissionSetup:
     z0: float = 0.0
     yaw0: float = 0.0
     gnss: bool = False
+    estimate_mag_bias: bool = False
     profile: MissionProfile = dataclasses.field(default_factory=MissionProfile)
     overrides: Mapping[str, float] = dataclasses.field(default_factory=dict)
     extra_sources: Sequence[Any] = ()
@@ -105,6 +115,87 @@ class MissionRun:
     def summary(self) -> str:
         """İnsan okunur özet: faz geçmişi + puan dökümü."""
         return f"{self.guidance.summary()}\n\n{self.card.summary()}"
+
+
+#: Karar 202'nin varsayımları -- **ölçüm, tahmin değil.** 150 saniyelik
+#: bir görev koşusundan: eğim p95 4.51° (rms 1.48°, maks 6.21°), ivme
+#: p95 0.299 m/s² (rms 0.185), itki |X| rms 13.1 N / |Z| rms 14.9 N.
+#: p95 kullanılıyor çünkü σ, terimi **çoğu zaman** kapsamak zorunda;
+#: rms'i kullanmak yarı zaman yetersiz kalırdı, maksimumu kullanmak her
+#: zaman gereğinden karamsar olurdu.
+TILT_P95 = math.radians(5.0)
+ACCEL_P95 = 0.3
+THRUST_RMS = 20.0
+
+
+def extra_sigma_from_sensors(
+    spec,
+    *,
+    rho: float,
+    g: float,
+    tilt: float = TILT_P95,
+    accel: float = ACCEL_P95,
+    thrust: float = THRUST_RMS,
+) -> dict[str, float]:
+    """Dosyada beyan edilmiş ama kompanze edilmeyen sapmaları σ'ya çevirir.
+
+    Karar 202: sensör dosyası 390 nT hard-iron ve 50 Pa derinlik sapması
+    beyan ederken filtreye "manyetometre 6.7 nT'ye kadar iyi" demek,
+    beyan ile uygulanan arasında bir ayrışmadır. Sapma baskın bir artık
+    NIS kapısını aşar, kapı reddeder, reddetme sürüklenmeyi büyütür ve
+    filtre kilitlenir.
+
+    Her kalem, hangi beyandan geldiği belli olacak şekilde ayrı ayrı
+    hesaplanıp kareler toplamıyla birleştiriliyor:
+
+    * **derinlik** -- `bias_pa/(ρg)` (kalibrasyon artığı) ve kol kolu
+      `|r_xy|·sin(eğim)`. Kol kolu aslında **ölçülebilir** bir terimdir,
+      rastgele değil; doğru çözüm yönelimi `H`'ye katmaktır (karar 203).
+      Buraya konması geçici.
+    * **DVL** -- `gecikme × ivme`. Ölçüm `t_sample`'ı taşıyor ama filtre
+      onu geriye taşımıyor, güncel gibi kullanıyor.
+    * **manyetometre** -- `‖hard_iron‖` ve `‖kuplaj‖ × itki`. Sonuç
+      nanotesla cinsinden; `EskfEstimator` onu `|m|`'e bölüyor
+      (karar 128'in birim muhafazası orada).
+    * **GPS** -- `sigma_corr`: ilintili bileşen beyaz gürültüde yok.
+
+    Returns:
+        Kanal adı -> ek σ. Yalnızca sıfırdan büyük kalemler döner;
+        beyan edilmemiş bir sapma için kanal **hiç** görünmez, çünkü
+        sıfır eklemek de bir iddiadır.
+    """
+    from uwsim.sensors.config import _get
+
+    out: dict[str, float] = {}
+
+    bias_pa = float(_get(spec, "sensors.depth.bias_pa", 0.0) or 0.0)
+    depth_r = np.atleast_1d(
+        np.asarray(_get(spec, "sensors.depth.position", np.zeros(3)), dtype=float)
+    ).reshape(3)
+    terms = [bias_pa / (rho * g), float(np.hypot(depth_r[0], depth_r[1])) * math.sin(tilt)]
+    value = math.sqrt(sum(x * x for x in terms))
+    if value > 0.0:
+        out["depth"] = value
+
+    dvl_latency = float(_get(spec, "sensors.dvl.latency", 0.0) or 0.0)
+    if dvl_latency > 0.0:
+        out["dvl"] = dvl_latency * accel
+
+    hard_iron = np.atleast_1d(
+        np.asarray(_get(spec, "sensors.mag.hard_iron", np.zeros(3)), dtype=float)
+    )
+    coupling = np.atleast_1d(
+        np.asarray(_get(spec, "sensors.mag.current_coupling", np.zeros(3)), dtype=float)
+    )
+    value = math.hypot(float(np.linalg.norm(hard_iron)), float(np.linalg.norm(coupling)) * thrust)
+    if value > 0.0:
+        out["mag"] = value
+
+    sigma_corr = float(_get(spec, "sensors.gnss.sigma_corr", 0.0) or 0.0)
+    if sigma_corr > 0.0:
+        out["gnss"] = sigma_corr
+
+    return out
 
 
 def _vehicle_with_overrides(vehicle, overrides: Mapping[str, float]):
@@ -143,13 +234,19 @@ def run_mission(setup: MissionSetup | None = None, **kwargs) -> MissionRun:
     # reddediyordu. Sonuç sessiz bir kilitlenme: reddetme -> hız
     # sürüklenmesi -> daha büyük artık -> daha çok reddetme (karar 200).
     dvl_position = _get(sensor_spec, "sensors.dvl.position", None)
+    extra_sigma = extra_sigma_from_sensors(sensor_spec, rho=float(env.rho), g=float(env.g))
+    if setup.estimate_mag_bias:
+        # Sapma kestiriliyorsa onu bir de ölçüm kovaryansına gömmek çifte
+        # sayma olur: filtre hem düzeltmeye çalışır hem de güvenmez.
+        extra_sigma.pop("mag", None)
     estimator = EskfEstimator(
-        config=eskf_config_from_sensors(sensor_spec),
+        config=eskf_config_from_sensors(sensor_spec, estimate_mag_bias=setup.estimate_mag_bias),
         nominal0=NominalState(
             p_n=np.array([0.0, 0.0, float(setup.z0)]),
             q=np.array([np.cos(setup.yaw0 / 2.0), 0.0, 0.0, np.sin(setup.yaw0 / 2.0)], dtype=float),
         ),
         dvl_position=dvl_position,
+        extra_sigma=extra_sigma,
         gnss_channel="gnss" if setup.gnss else None,
     )
     guidance = MissionGuidance(
