@@ -27,6 +27,10 @@ kamera modeli (Faz 2), görev gerçekliği düzeltmeleri, görsel ikiz.
 | Görsel ikiz | `python -m tools.gorsel_ikiz --kip samandira --seed 1 --ac` |
 | Mekanik ve elektrik ekiplerinden istekler | `docs/ekip/istekler.html` |
 
+**Kampanya sonucu** (920 koşu, 100 üzerinden görev puanı): şamandıra 92,
+araca takılı GPS 77; gerçek optik modelle ve 6 NTU suda şamandıra 79.
+En büyük açık kalem obje tespiti (%46). Koşulların hepsi varsayımdır.
+
 > **2026-12-26'dan önceki bütün görev puanları şişkindir** (bu belgenin
 > §5'i ve `docs/VALIDATION.md` dahil): tespit aracın sandığı konumdan
 > yapılıyordu, yüzeyden yüzen araç puan alıyordu. Fizik, sensör ve

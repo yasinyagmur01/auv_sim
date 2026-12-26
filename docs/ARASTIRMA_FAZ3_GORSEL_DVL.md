@@ -1,6 +1,11 @@
 # Faz 3 Araştırma: DVL olmadan, kamera ve sensör füzyonuyla yatay konum
 
 **Tarih:** 2026-12-25 · **Soru:** ZED 2i, Ping, Bar30, Pixhawk IMU, manyetometre ve GPS ile DVL varmış gibi yatay konum bulunabilir mi?
+> **2026-12-26 notu:** Buradaki **[S]** sayıları eski simülasyona aittir;
+> görev puanları o tarihte bulunan hatalarla şişmişti ve yenileriyle
+> kıyaslanamaz (`docs/DECISIONS_FAZ2_EK.md`, kararlar 414-423). Metindeki
+> `velocity_from_thrust` yerini `ThrustVelocityModel`e bıraktı.
+
 **Ön belge:** `docs/ARASTIRMA_FAZ1.md`. Oradaki bulgular burada tekrarlanmadı.
 
 İşaretler: **[D]** makaleyi veya kaynağı bu çalışmada açıp sayıyı teyit ettik · **[O]** araştırma ajanı kaynakta okudu, ikinci kez teyit edilmedi · **[Ö]** yalnız özet veya arama sonucu · **[H]** kendi hesabımız · **[S]** kendi simülasyonumuz.

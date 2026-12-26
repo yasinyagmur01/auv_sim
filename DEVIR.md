@@ -10,7 +10,7 @@
 
 Proje kökü: `C:\Users\yasin\OneDrive\Desktop\auv_sim`
 
-- 520 test fonksiyonu (226 tasarım kararı, ~15960 satır kod). Parametreli testler birden çok koşu ürettiği
+- 612 test fonksiyonu (235 tasarım kararı, ~20422 satır kod). Parametreli testler birden çok koşu ürettiği
   için `pytest` daha yüksek bir sayı bildirir.
 - Üretildiği an: `python tools/make_devir.py`
 
@@ -40,7 +40,32 @@ Proje kökü: `C:\Users\yasin\OneDrive\Desktop\auv_sim`
 > her `YER TUTUCU` değerin hangi ölçümle değişeceği, ölçülen etkiye göre
 > sıralanmış.
 
-Son güncelleme: 2026-12-11.
+Son güncelleme: 2026-12-26 (§0); §1-§11 büyük ölçüde 2026-12-11 tarihlidir.
+
+---
+
+#### 0. Güncel durum (2026-12-26)
+
+§2'den sonra eklenenler: DVL'siz navigasyon (Faz 1, 3), su optiği ve
+kamera modeli (Faz 2), görev gerçekliği düzeltmeleri, görsel ikiz.
+
+| Konu | Nerede |
+|---|---|
+| DVL alınmayacak; hız ve konum itki modeli + kamera + şamandıra ya da GPS ile | `docs/ARASTIRMA_FAZ1.md`, `docs/ARASTIRMA_FAZ3_GORSEL_DVL.md` |
+| Kamera ve su optiği, 0,4 m irtifada arama | `docs/ARASTIRMA_FAZ2_RENDER.md`, `docs/VALIDATION_FAZ2_EK.md` |
+| Puanı şişiren hataların düzeltilmesi (kararlar 414-423) | `docs/DECISIONS_FAZ2_EK.md` |
+| Güncel görev kampanyası | `tools/kampanya.py`, `docs/VALIDATION_GOREV.md` |
+| Görsel ikiz | `python -m tools.gorsel_ikiz --kip samandira --seed 1 --ac` |
+| Mekanik ve elektrik ekiplerinden istekler | `docs/ekip/istekler.html` |
+
+**Kampanya sonucu** (920 koşu, 100 üzerinden görev puanı): şamandıra 92,
+araca takılı GPS 77; gerçek optik modelle ve 6 NTU suda şamandıra 79.
+En büyük açık kalem obje tespiti (%46). Koşulların hepsi varsayımdır.
+
+> **2026-12-26'dan önceki bütün görev puanları şişkindir** (bu belgenin
+> §5'i ve `docs/VALIDATION.md` dahil): tespit aracın sandığı konumdan
+> yapılıyordu, yüzeyden yüzen araç puan alıyordu. Fizik, sensör ve
+> kontrol ölçümleri bundan etkilenmez.
 
 ---
 
@@ -77,8 +102,20 @@ satırı ve meta veri JSON'u).
 Deniz ortamı (liman/korunaklı koy). 3 dk hazırlık + **10 dk görev**. Araç
 otonom olarak su altından Kare 1 ve Kare 2'ye gidip her birinin içinde
 yüzeye çıkacak, kamerayla nesne tespit edip ekranda gösterecek, sonra
-varış noktasına dönüp yüzeye çıkacak. Puan: 20+20+15+15+30 = 100,
-`SP = GP × (kalan saniye / 600)`, bonuslarla maç başına en fazla 220.
+varış noktasına dönüp yüzeye çıkacak. Puan: 20 (Kare 1 yüzeye çıkış) +
+20 (Kare 2) + 15 (tespit ve gösterim) + 15 (doğru karede işaretleme) +
+30 (varış) = 100. `SP = GP × (kalan saniye / 600)` ve **yalnızca
+Tablo 3'ün tamamını** bitiren takımlara verilir; bonuslar azami 20.
+Maç başına en fazla 220 = 100 GP + 100 azami SP + 20 BP.
+
+Obje **tektir**, karelerden birinin içindedir, hangisinde olduğu
+kurayla belirlenir ve takıma önceden söylenmez (Madde 7.2.1). Araca
+takılı GPS seçeneğinde araç konum düzeltmesi için en fazla **5 kez** ve
+toplam **60 saniye** yüzeye çıkabilir (Madde 7.3.1).
+
+Maddelerin tamamı ve her birinin hangi dosyadaki hangi değeri
+belirlediği: `docs/SARTNAME_BULGULAR.md`. Kare boyu **4 m x 4 m**
+(Madde 7.2.1), varış kabul yarıçapı **4 m**.
 
 Araç kısıtları: ≤25 kg, hiçbir boyut >120 cm, ≤50 V DC, 20 m basınç
 dayanımı, bağlı kablo ≥50 m (otonomi sırasında yalnızca telemetri),
@@ -375,6 +412,53 @@ durumda ~0.05.
 **DVL'nin değeri (M9, 180 s):** DVL açıkken yatay RMSE 0.035 m
 (σ 0.729 m); DVL kapalıyken 164.859 m (σ 554.292 m) — 4700 kat.
 
+> **UYARI — aşağıdaki SP sayıları geçersiz.** Süre puanı artık yalnızca
+> Tablo 3'ün **tamamını** bitiren koşulara veriliyor (Madde 7.3.2,
+> sayfa 34; karar 228). Eski tanım kısmi başarıya da SP veriyordu, yani
+> buradaki ve `docs/VALIDATION.md`'deki bütün SP sayıları (36.47,
+> 33.67, 29.91) **şişkindir** ve yeniden koşulmalıdır. Özellikle
+> karar 226'nın dalgalı koşusu (80/100 GP) yeni tanımda **SP = 0**
+> alır. GP sayıları etkilenmedi. Puan **kalemleri** de değişti
+> (`kare1_tespit`/`kare2_tespit` -> `tespit_gosterim`/
+> `tespit_dogru_kare`), yani kalem bazlı eski ölçümler de yeniden
+> okunmalı.
+>
+> **Görev süreleri de geçersiz.** Kare boyu 10 m varsayımından 4 m'ye
+> indi (Madde 7.2.1, karar 227) ve arama deseni döngüsel oldu
+> (karar 233); aşağıdaki 397.62 s ve 370.66 s bitiş süreleri eski
+> geometriye ait. Düzeltmeden sonra ölçülen tek koşu (tohum 1, 600 s,
+> dalgasız, test takımı): Kare 1 tespiti t = 86.04 s, Kare 2 tespiti
+> t = 211.16 s, varış t = 349.88 s, GP 100/100. Kampanya sayıları
+> yeniden koşulmadı.
+>
+> **Hard-iron tablosu da yeniden ölçüldü** (karar 234): 4 m'lik karedeki
+> sıkı döngüsel desen aracı sürekli döndürdüğü için hard-iron çok daha
+> gözlemlenebilir oldu. Yatay hatalar ~2 kat düştü (kestirim 0.105 ->
+> 0.0485 m, kalibre 0.091 -> 0.0526 m) ve **yatay konumdaki sıralama
+> ters döndü**: kestirim artık kalibreden %8 iyi. Karar 214'ün
+> çekirdeği yaw'da ayakta (kalibre 0.1242° < kestirim 0.1653°).
+>
+> **Kilitlenme testi sessizce boşalmıştı; artık iki test var**
+> (karar 235). `test_ignoring_the_declared_bias_reproduces_the_lock_out`
+> HEAD'de (42f98c2) geçiyordu, çalışma ağacındaki **commit edilmemiş**
+> T47/T48 işiyle düşüyordu (DVL red oranı 0.0575, eşik > 0.30). Sebep
+> `uwsim/autonomy/nav.py`in yeni **yeniden kilitlenme** mekanizması:
+> bir kanalda kabul edilen son güncellemeden beri geçen boşluk
+> `reacquire_gap` (1.0 s) aştıkça o blok `max_inflation`a (50×) kadar
+> şişiriliyor, NIS kapısı genişliyor ve güncellemeler yeniden kabul
+> ediliyor. Ölçüldü: aynı koşuda `n_inflated = {"dvl": 20}`. Yani
+> mekanizma tam da testin üretmeye çalıştığı kilitlenmeyi kırıyordu ve
+> test, sapma disiplini bozulsa bile sessiz kalır hâle gelmişti.
+> Sebep dosya düzeyinde `nav.py`e (+ onu çağıran `mission/run.py`)
+> daraltıldı; `sensors/*` ve `eskf.py` tek başlarına yetmiyor.
+> `velocity_from_thrust` `nav.py`de yeni olduğu için ikisi ayrılamıyor.
+>
+> Çözüm: kilitlenme testi artık `reacquire_gap = inf` ile koşuyor
+> (ölçtüğü olgu o yol olmadan tanımlı) ve yeniden kilitlenmenin
+> kilitlenmeyi kırdığı **ayrı** bir testle ölçülüyor
+> (`test_the_reacquire_path_breaks_the_lock_out`). İki anahtar da test
+> tarafında çevriliyor; `nav.py` ve `run.py` değişmedi.
+
 **Görev (M10, tam 600 s koşu):** görev **397.62 s**'de tamamlandı,
 Kare 1 tespiti 121.0 s, Kare 2 tespiti 253.36 s, bitiş konumu
 (2.5, 0.3, 0.1), **202 s kaldı**. Puan: 100/100 GP,
@@ -550,10 +634,25 @@ numaralı. Bu liste **kısaldıkça değil, doğru kaldıkça** değerlidir.
    164). Kapalı döngü (sensör + kestirim + kontrol) vektörize edilmedi;
    görev kampanyaları tohum başına Python yükünü ödemeye devam ediyor ve
    onlar için doğru araç süreç düzeyinde paralellik.
-11. **Saha ölçüleri ve puan kalem dağılımı tahmindir.**
-    `configs/fields/teknofest_2027.yaml`'daki her değer ve her puan
-    kalemi `TBD — şartname` ile işaretli; `FieldGeometry.unknown_values()`
-    ve `unknown_scoring_values()` listeyi basıyor (karar 159, 176).
+11. **Puan kalemleri artık tahmin değil; saha ölçülerinin bir kısmı
+    hâlâ öyle.** Şartname okundu (`docs/SARTNAME_BULGULAR.md`,
+    kararlar 227-232): kalemler ve bonuslar Tablo 3/Tablo 4'ten birebir
+    alındı, `unknown_scoring_values()` **boş** dönüyor. Kare boyu da
+    bilindi (4 m x 4 m, Madde 7.2.1). Duran varsayımlar: `bottom_depth`
+    (Madde 4.3.1: deniz derinliği duyurulmadı; 20 m yalnızca Madde
+    4.1.1'in basınç dayanımı şartıdır), `start`, `arrival`, `bounds` ve
+    kare merkez koordinatları. `FieldGeometry.unknown_values()` listeyi
+    basmaya devam ediyor (karar 159).
+
+    **Şartnamenin gerektirip modellenmeyenler:** yüzeye çıkış
+    bütçesinin görev mantığına girmesi (ölçülüyor, cezası
+    uygulanmıyor -- karar 230), varışın **ekrandan** (kestirimden)
+    ölçülmesi (Madde 7.3.1), kablonun zorunlu olması (Madde 7.2.2;
+    repo onu isteğe bağlı bozucu tutuyor), kare ziyaret sırasının
+    seçimi, ceza puanları (Madde 7.3.2.3) ve Komuta Kontrol Yeterlilik
+    Testi'nin yazılım gereksinimleri (Madde 7.1.4/7.2.3 -- bu reponun
+    değil, projenin işi). Listenin tamamı
+    `docs/SARTNAME_BULGULAR.md` §8'de.
 12. **Örnek araç ileri seyirde yön kararsızdır** (karar 42, M8'de
     düzeltildi). Baskın mod pitch değil **yön** kararsızlığı: 0.8 m/s'te
     +1.692 1/s, özvektörü `r`, `yaw`, `v` ile baskın. Büyüme oranı
@@ -900,6 +999,15 @@ bulduğunu basıyor.
 > Bu dosya `python -m uwsim.verify.report` ile **üretilir**; elle
 > düzenlenmemelidir. Her sayı o koşuda gerçekten ölçülmüştür.
 
+> **UYARI — ölçülmüş SP sayıları geçersiz.** Şartname okunduktan sonra
+> süre puanının tanımı değişti: `SP` artık yalnızca Tablo 3'ün
+> **tamamını** bitiren koşulara veriliyor (Madde 7.3.2, sayfa 34;
+> karar 228). Bu belgede ve `docs/HANDOVER.md`'de geçen bütün SP
+> sayıları (36.47, 33.67, 29.91 dahil) düzeltmeden **önceki** tanıma
+> aittir ve kısmi başarıda şişkindir. Kampanya ve Monte Carlo SP
+> dağılımları **yeniden koşulmalıdır**; bu belge yeniden üretilince
+> sayılar yeni tanımla gelir. GP sayıları etkilenmedi.
+
 - `uwsim` sürümü: 0.1.0
 - kaynak etiketi: `sim` (yarışma yazılımına asla girmez)
 - Python: 3.12.10, NumPy: 2.5.1
@@ -1122,21 +1230,22 @@ işlevlerinden üretiliyor, elle tutulmuyor.
 
 ##### Saha geometrisi
 
-`arrival`, `bottom_depth`, `bounds`, `squares.kare1`, `squares.kare2`, `start`
+`arrival`, `bottom_depth`, `bounds`, `start`
 
 ##### Puan kalemleri
 
 | kalem | puan | tür | kaynak |
 |---|---|---|---|
-| Kare 1 içinde yüzeye çıkış | 20 | GP | TBD — şartname |
-| Kare 2 içinde yüzeye çıkış | 20 | GP | TBD — şartname |
-| Kare 1'de nesne tespiti | 15 | GP | TBD — şartname |
-| Kare 2'de nesne tespiti | 15 | GP | TBD — şartname |
-| varış noktasına dönüş ve yüzeye çıkış | 30 | GP | TBD — şartname |
-| tam otonom koşu (operatör girdisi yok) | 60 | BONUS | TBD — şartname |
-| süre bonusu (dağılımı açıklanmadı) | 60 | BONUS | TBD — şartname |
+| Kare 1 içinde yüzeye çıkış | 20 | GP | Şartname Tablo 3/Tablo 4, Madde 7.3.2 |
+| Kare 2 içinde yüzeye çıkış | 20 | GP | Şartname Tablo 3/Tablo 4, Madde 7.3.2 |
+| objenin kamera ile tespiti ve komuta kontrol yazılımında gösterimi | 15 | GP | Şartname Tablo 3/Tablo 4, Madde 7.3.2 |
+| obje konumunun haritada doğru karede işaretlenmesi | 15 | GP | Şartname Tablo 3/Tablo 4, Madde 7.3.2 |
+| varış noktasına dönüş ve yüzeye çıkış | 30 | GP | Şartname Tablo 3/Tablo 4, Madde 7.3.2 |
+| Kusursuz Seyir Bonusu: Kare 1, Kare 2 ve varış dışında hiç yüzeye çıkmadan Tablo 3'ün tamamı (yalnızca araca takılı GPS ile) | 10 | BONUS | Şartname Tablo 3/Tablo 4, Madde 7.3.2 |
+| Tespit Kaydı Bonusu: tespit zamanı ve objenin tahmini koordinatı ekranda yazılı | 5 | BONUS | Şartname Tablo 3/Tablo 4, Madde 7.3.2 |
+| Kare Giriş Bildirimi Bonusu: her iki kareye girişte ekranda kare adı ve giriş zamanı | 5 | BONUS | Şartname Tablo 3/Tablo 4, Madde 7.3.2 |
 
-Toplamlar şartnameden; **kalem dağılımı çıkarımdır** (7 kalem `TBD` işaretli, karar 176).
+Kalemler ve bonuslar Tablo 3 ve Tablo 4'ten **birebir** alındı; 0 kalem `TBD` işaretli (karar 227). Artakalan varsayım puanlamada değil, **saha geometrisinde**.
 
 
 #### 8. Yeniden üretme
@@ -2915,3 +3024,217 @@ tek satırla kayıt altına alınır. En yeni kayıt en altta.
      düşürüyor" sorusu M11 kampanyasıyla (çok tohum, örneklenmiş Hs)
      sorulmalı; `waves.hs` tam bu yüzden örneklenebilir bir parametre
      (karar 220).
+
+#### Şartname 2027 okundu: tahminlerin yerine alıntı (Faz 0)
+
+Bulguların tamamı `docs/SARTNAME_BULGULAR.md`'de, madde numaralarıyla.
+Buradaki beş karar o belgenin **kod tarafındaki** sonucudur.
+
+227. **Puan kalemleri artık `TBD` değil, alıntı.** `SCORE_ITEMS` ve
+     `BONUS_ITEMS` Tablo 3 ve Tablo 4'ten birebir alındı; `source`
+     alanları `TBD — şartname` yerine
+     `Şartname Tablo 3/Tablo 4, Madde 7.3.2` taşıyor. Karar 176 bu
+     dağılımın bir **çıkarım** olduğunu kaydetmişti ve çıkarım iki
+     yerden yanlıştı: (1) iki ayrı tespit kalemi vardı, oysa maçta tek
+     obje var; (2) bonuslar uydurmaydı (`otonom` 60 + `sure` 60),
+     şartname azami bonusu **20** veriyor. 220'nin bölünmesi de
+     yanlıştı: 100 GP + 120 bonus değil, 100 GP + 100 azami SP + 20 BP.
+     `unknown_scoring_values()` artık boş dönüyor ama **kaldırılmadı**:
+     rapor bölümü o listeden üretiliyor ve yeni bir tahmin eklenirse
+     kendiliğinden görünmesi gerekiyor.
+
+228. **Süre puanı yalnızca Tablo 3'ün tamamında verilir.** Şartname
+     sayfa 34 birebir: "Süre puanını yalnızca Tablo 3'teki bütün
+     görevleri bitiren takımlar alır." `ScoreCard.sp` artık
+     `all_items_earned` değilse 0 dönüyor. **Bu düzeltme ölçülmüş bütün
+     SP sayılarını geçersiz kılar**: eski tanımda 80/100 GP alan bir
+     koşu da SP alıyordu. Karar 226'nın dalga tablosundaki 29.91 SP
+     bunun bir örneği -- o koşu Kare 2 içinde yüzeye çıkamamıştı, yani
+     yeni tanımda SP'si **sıfır**. Sayılar yeniden koşulmadı, yalnızca
+     `docs/VALIDATION.md` ve `docs/HANDOVER.md` içinde geçersiz
+     işaretlendi. Yeniden koşmak kampanya işidir ve ayrı bir karardır.
+
+229. **Kura simülasyonun gerçeğidir, güdümün girdisi değil.**
+     `MissionGuidance.object_square` objenin hangi karede olduğunu
+     tutuyor ve verilmezse tohumdan çekiliyor (Madde 7.2.1: "hangi
+     karede olacağı her maçtan önce kurayla belirlenir (...) takımlara
+     önceden söylenmez"). Alan `step` tarafından **hiç okunmuyor**:
+     araç iki kareyi de aramak zorunda ve yol planı kuraya bağlı
+     değil. T49 bu bağımsızlığı iki kurayı zorlayıp yol planının birebir
+     aynı kaldığını görerek sınıyor; bağımsızlık kaybolursa simülasyon
+     takımın bilmediği bir bilgiyle arama yapar ve kare puanlarını
+     haksız yere alır.
+
+     Kuranın **ayrı** bir rastgelelik akışından çekilmesi (`"kura"`,
+     tespit için `"detection"`) karar 10'un aynı gerekçesi: aynı kurayla
+     farklı tespit gürültüsü koşabilmek gerekiyor.
+
+230. **Yüzeye çıkış bütçesi ölçülüyor, cezası uygulanmıyor.** Madde
+     7.3.1 araca takılı GPS seçeneğinde en fazla 5 çıkış ve toplam 60 s
+     veriyor; aşımın karşılığı "takım parkura baştan başlar, süre
+     işlemeye devam eder". `score_run` artık yörüngeden çıkış sayısını
+     ve yüzeyde geçen süreyi çıkarıyor (`surface_budget`) ve aşımı
+     `ScoreCard.surface_budget_exceeded` ile işaretliyor. Cezanın
+     kendisi **görev mantığı** değişikliğidir ve yapılmadı: durum
+     makinesi şu an üç zorunlu çıkış için `surface_timeout` başına 60 s
+     veriyor, yani tek başına zorunlu çıkışlar bütçenin tamamını
+     harcayabiliyor. Önce şartnameden çıkmayan iki soru cevaplanmalı
+     (`SARTNAME_BULGULAR.md` §S1, §S2): zorunlu çıkışlar bütçeye dahil
+     mi, ve "toplam 60 saniye" hangi eşikten ölçülüyor. Bir cezayı
+     yanlış varsayımla uygulamak, hiç uygulamamaktan kötüdür.
+
+     Kalkıştaki yüzeyde oluş sayılmıyor: araç yüzeyden dalıyor, bu bir
+     "yüzeye çıkış" değil. Saymak her koşuya bedava bir ihlal eklerdi.
+
+231. **Doğru karede işaretleme filtrenin konum hatasından okunuyor.**
+     Madde 7.3.1: "Haritadaki işaret, objenin bulunduğu karenin içinde
+     olmalıdır; karenin sınır çizgisi üzerindeki işaretler de kabul
+     edilir. Objenin olmadığı karede yapılan tespit puan almaz."
+     Haritaya işaretlenen koordinat objenin gerçek yeri **değil**:
+     kamera objeyi gövdeye göre görür, dünya koordinatına çeviren şey
+     filtredir. `_nav_offset` tespit anındaki `nav.p_n − truth.p_n`
+     farkını alıyor ve işaret o kadar kaydırılıyor; kare dışına düşerse
+     15 puan gitmiş oluyor. Sınır dahil (`<= 0`).
+
+     Bu, tespit puanının filtreye **bağlanmasıdır**: önceki sürümde
+     sapmış bir filtre de tam tespit puanı alıyordu, çünkü puan yalnızca
+     takipçinin `confirmed` bayrağına bakıyordu. 4 m'lik karede
+     (karar 227'nin ölçüsü) pay yarım kenar kadar, yani 2 m; ölçülen
+     yatay hata dalgasız 0.55 m, dalgalı 1.57 m'ye kadar (karar 214),
+     yani pay **dalgalı denizde 0.43 m**.
+
+     shortcut: yalnızca konum hatası hesaba katılıyor, kerteriz
+     hatasının kol kolu (≤ yarım kenar × δψ) ihmal ediliyor. Kamera
+     modeli eklendiğinde ikisi birlikte hesaplanmalı.
+
+232. **Biçme deseninin şerit sayısı tek olmak zorunda.** Kare 4 m'ye
+     inince (karar 227) desen 1.5 m'de iki şeride düştü ve **tespit
+     tamamen durdu**: o şeritler boyunca kare merkezinin kerterizi 45°
+     ile 90° arasında kalıyor, yani tespit vekilinin ±30°'lik görüş
+     açısının hiç içine girmiyor. Ölçüm: Kare 2 fazı 120 s zaman
+     aşımına düştü, tam görev 100/100 yerine 50/100 aldı ve tespit
+     kalemlerinin ikisi de gitti. `square_search` artık şerit sayısını
+     tek sayıya yuvarlıyor; ortadaki şerit merkezden geçiyor ve o şerit
+     boyunca kerteriz sıfır.
+
+     Bu, karar 149-152'nin aynı hatasının küçük ölçekte tekrarıdır:
+     orada merkez çevresinde dönen desen merkeze **hiç** bakmıyordu,
+     burada ofset şeritler bakmıyordu. Ders aynı: desen yalnızca
+     kapsamaya göre değil, **hedefin kerterize ne zaman girdiğine** göre
+     seçilmeli.
+
+     Gerekçenin sınırı: tespit vekili hedefi kare **merkezinde**
+     varsayıyor (obje konumu `TBD`, Madde 7.2.1). Obje konumu
+     duyurulduğunda ya da kamera modeli geldiğinde bu desen yeniden
+     tartışılmalı -- şu anki hâli "merkezden geç" kuralına bağlı.
+
+233. **Arama deseni döngüseldir; biten takipçi aracı kareden çıkarıyordu.**
+     `PathFollower` son waypoint'i geçince `finished` işaretliyor ama
+     `active` son waypoint'te kalıyor ve `_leg_done` her adımda
+     "geçildi" dediği için araç o ayağın yönünde **sonsuza kadar**
+     seyretmeye devam ediyor. 10 m'lik tahmini karede bu görünmüyordu
+     çünkü tespit deseni bitmeden onaylanıyor ve faz erken kapanıyordu.
+     4 m'lik karede (karar 227) desen ~30 s'de bitiyor, kalan ~90 s'de
+     araç kare merkezinden **21 m** uzağa gidiyor; ölçülen sonuç: Kare 2
+     fazı 120 s zaman aşımına düşüyor, araç yüzeye kare dışında
+     çıkıyor (20 puan) ve tespit için kareye hiç bakamıyor (15 + 15
+     puan). Tam görev 100/100 yerine 50/100 alıyordu.
+
+     Düzeltme `PathFollower.loop` ve yalnızca `SQUARE_1`/`SQUARE_2`
+     takipçilerinde açık: desen bitince başa dönüyor, araç tespit
+     onaylanana ya da faz zaman aşımına uğrayana kadar karenin içinde
+     kalıyor. Seyir ve dönüş takipçilerinde **kapalı** -- orada "ayak
+     bitti" bilgisi fazı ilerleten şeydir.
+
+     Ölçüm (tohum 1, 600 s, dalgasız): Kare 2 tespiti t = 211.16 s'de
+     onaylandı, varışa t = 349.88 s'de ulaşıldı. Düzeltmeden önce aynı
+     koşu Kare 2'yi hiç tespit edemiyordu.
+
+     Bunun bir **ölçüm düzeltmesi** olduğuna dikkat: karar 226'nın ve
+     HANDOVER §5'in görev süreleri 10 m'lik kareye ve döngüsüz desene
+     ait. Onlar da karar 228'in SP düzeltmesiyle birlikte yeniden
+     koşulmalı.
+
+     **Varış fazı aynı kaçışa açık mı (ölçüldü: hayır).** Mekanizma
+     orada da var -- `RETURN` tek waypoint taşır, yani desen yeniden
+     başlamaz, araç başlangıç-varış doğrusu boyunca varışı geçip
+     uzaklaşır. Ama fazın muhafızı önce kapanıyor: `_leg_done`un
+     `within` ölçütü (kalan yol ≤ 4 m) ile muhafızın `at_arrival`
+     ölçütü (kestirimin varışa Öklit uzaklığı ≤ 4 m) **aynı yarıçapı**
+     kullanıyor ve çapraz yol hatası sıfıra yakınken ikisi çakışıyor.
+     Ölçüm (tohum 1, 600 s): RETURN 219.68 -> 349.88 s "tamamlandı",
+     kestirimin varışa en yakın geçişi **3.990 m** ve bu tam faz çıkış
+     anında; çapraz yol hatası son 20 s'de 0.003 m, faz boyunca en çok
+     0.461 m. Kaçış için çapraz hatanın waypoint hizasında 4 m'yi
+     aşması gerekirdi, yani ölçülenin **8.7 katı**. Bu yüzden döngü
+     `RETURN`de açılmadı; zaten tek waypoint'li bir yolda döngü hiçbir
+     şey değiştirmez (aynı noktaya yeniden nişan alınır). Varış 30
+     puanla en pahalı tek kalem olduğu için sınır `guidance.py` içinde
+     `shortcut:` olarak işaretli: muhafızın kapanmayı garanti etmediği
+     ilk fazda takipçinin `finished` durumunda ilerlemeyi kesmesi
+     (surge 0) gerekir.
+
+234. **Karar 214'ün sıralaması 4 m'lik karede yatay konumda çöktü, yaw'da
+     ayakta.** Kare boyu 10 m'den 4 m'ye inince (karar 227) ve arama
+     deseni döngüsel olunca (karar 233) araç kare içinde **sürekli
+     dönüyor**. Hard-iron yalnız dönerken gözlemlenebilir (karar 212),
+     dolayısıyla kestirim doyuyor. Yeniden ölçüm (250 s, tohum 1,
+     dalgasız):
+
+     | seçenek | yatay ort | yaw rms |
+     |---|---|---|
+     | taban | 0.3452 m | 0.4376° |
+     | kestirim | 0.0485 m | 0.1653° |
+     | kalibre | 0.0526 m | 0.1242° |
+     | kalibre + kestirim | 0.0486 m | 0.1614° |
+
+     Eski tablo (10 m kare): taban 0.439 m / 0.337°, kestirim
+     0.105 m / 0.115°, kalibre 0.091 m / 0.081°, kalibre+kestirim
+     0.106 m / 0.113°. Mutlak hatalar ~2 kat düştü.
+
+     Karar 214'ün çekirdeği -- kalibrasyon kestirimden iyi, ve kalibre
+     bir sensörde kestirimi açmak sonucu kötüleştirir -- **yaw'da
+     korunuyor** (0.1242° < 0.1653°, ve 0.1242° -> 0.1614°). Yatay
+     konumda sıralama **ters döndü**: kestirim 0.0485 m, kalibre
+     0.0526 m, yani kestirim %8 daha iyi.
+
+     Test eşiği kırpılmadı, **ölçülen büyüklük değiştirildi**: iddia
+     artık yaw rms üzerinden sınanıyor, çünkü hard-iron doğrudan
+     kerterizi bozar ve yatay konum onun çok daha gürültülü bir
+     izdüşümüdür. Yatay sıralama sınanmıyor; onun yerine iki seçeneğin
+     birbirine %25'ten fazla ayrışmadığı sınanıyor, böylece sıralama
+     geri döndüğünde de görünür olur. Docstring'in dördüncü satırı
+     eskiden hiç sınanmıyordu; artık sınanıyor.
+
+235. **Kilitlenme ve kilitlenmenin kırılması iki ayrı test.** Karar
+     202'nin kabul testi (`test_ignoring_the_declared_bias_reproduces_
+     the_lock_out`) beyan edilen sapmaları yok sayıp DVL red oranının
+     0.30'u aşmasını bekliyordu. T47/T48'in eklediği **yeniden
+     kilitlenme** yolu o kilitlenmeyi kendiliğinden kırıyor: bir kanalda
+     kabul edilen son güncellemeden beri geçen boşluk `reacquire_gap`
+     (1.0 s) aştıkça ilgili blok `max_inflation`a (50×) kadar
+     şişiriliyor, NIS kapısı genişliyor ve kanal yeniden kilitleniyor.
+     Ölçüldü: aynı bozuk koşuda red oranı 0.30 yerine **0.0575**,
+     `n_inflated = {"dvl": 20}`. Test sessizce boşalmıştı -- sapma
+     disiplini bozulsa bile geçecek hâle gelmişti.
+
+     Çözüm **iki** test, çünkü iki ayrı olgu var ve tek testle ikisi
+     birden ölçülemez:
+
+     * `test_ignoring_the_declared_bias_reproduces_the_lock_out` artık
+       `reacquire_gap = inf` ile koşuyor, yani yeniden kilitlenme yolu
+       kapalı. Ölçtüğü olgu -- "beyan edilen sapmayı ölçüm
+       kovaryansına katmamak filtreyi kilitler" -- o yol **olmadan**
+       tanımlıdır. Kapatmak eşik kırpmak değil: ölçülen olgu aynı
+       kaldı, onu maskeleyen ikinci mekanizma devre dışı bırakıldı.
+     * `test_the_reacquire_path_breaks_the_lock_out` tam tersini
+       sabitliyor: aynı bozuk koşu, tek fark `reacquire_gap`; red oranı
+       en az yarıya iniyor ve 0.30'un altına düşüyor, `n_inflated`
+       sıfırdan büyük. Bu, T47/T48 işinin çalıştığının kanıtıdır.
+
+     Her iki anahtar da **test tarafında** çevriliyor
+     (`run_module.EskfEstimator` yerine `reacquire_gap`ı zorlayan bir
+     alt sınıf); `reacquire_gap` zaten bir yapıcı parametresi olduğu
+     için `uwsim/autonomy/nav.py` ve `uwsim/mission/run.py` hiç
+     değişmedi. Bu dosyalara paralel koşan başka bir iş de dokunuyor;
+     davranışlarını buradan değiştirmemek bilinçli.
