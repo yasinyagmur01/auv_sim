@@ -34,7 +34,25 @@ olmaması (TTFF) doğrudan puana yazılır, çünkü `SP = GP × (kalan/600)`.
    ölçümleri bağımsız sanıp kovaryansını fazla düşürür. T29 (NEES) tam
    olarak bu hatayı yakalar.
 
-Yayınlanan ölçümler: `<ad>` (yatay konum, NED x-y) ve `<ad>.fix` (0/1).
+4. **RTK yakınsaması fix'ten sonra gelir.** Eldeki alıcı Holybro
+   H-RTK F9P (u-blox ZED-F9P). Ürün özeti üç ayrı süre veriyor:
+   soğuk başlatma **24 s**, yardımlı (sıcak) başlatma **2 s**, yeniden
+   yakalama 2 s, ve **RTK yakınsaması < 10 s**. Yani fix geldiği anda
+   konum hâlâ metre mertebesindedir; santimetre doğruluğu
+   `rtk_convergence` saniye sonra gelir. Bu iki aşamayı tek σ ile
+   modellemek, 2 saniyede 2 cm vaat etmek olurdu.
+   Yakınsama tamamlanana kadar `sigma_white`/`sigma_corr` yerine
+   `float_sigma` kullanılır ve `<ad>.rtk` kanalı 0 yayınlar.
+   Kaynak: u-blox UBX-17005151, `docs/ARASTIRMA_FAZ1.md` §4.4.
+
+**Puan etkisi, araştırmadan.** `SP = GP × (kalan/600)` ve şartname (a)
+seçeneği en fazla 5 yüzeye çıkış / toplam 60 s veriyor. 24 s soğuk
+TTFF × 5 = 120 s > 60 s: yani **ilk fix dışında hepsi sıcak başlatma
+olmak zorunda** ve alıcıya dalış boyunca güç kesilmemelidir. Bu bir
+mimari karardır, bir ayar değil (`warm_hold` o pencereyi tutar).
+
+Yayınlanan ölçümler: `<ad>` (yatay konum, NED x-y), `<ad>.fix` (0/1) ve
+`<ad>.rtk` (0/1; RTK yakınsaması tamamlandı mı).
 Dikey bileşen yayınlanmaz: GNSS'in dikey hatası yatayın 2-3 katıdır ve
 araçta zaten basınç sensörü var -- dikeyi GNSS'ten almak kötü mühendisliktir.
 """
@@ -62,6 +80,11 @@ class Gnss:
         sigma_white: Beyaz yatay hata (m).
         sigma_corr: İlintili yatay hata genliği (m).
         tau_corr: İlinti zaman sabiti (s).
+        rtk_convergence: Fix'ten sonra RTK kesinliğine geçiş süresi (s).
+            0 = RTK yok ya da anında (eski davranış).
+        float_sigma: Yakınsama tamamlanmadan önceki yatay hata (m);
+            RTK float / tek başına çözüm. 0 ise `sigma_white` ve
+            `sigma_corr` yakınsamadan önce de geçerli sayılır.
         position: Antenin gövde çerçevesindeki konumu (m).
     """
 
@@ -73,6 +96,8 @@ class Gnss:
     sigma_white: float = 0.0
     sigma_corr: float = 0.0
     tau_corr: float = 60.0
+    rtk_convergence: float = 0.0
+    float_sigma: float = 0.0
     position: np.ndarray = field(default_factory=lambda: np.zeros(3))
     latency: float = 0.0
     jitter: float = 0.0
@@ -87,6 +112,13 @@ class Gnss:
             raise ValueError("rate_hz pozitif olmalı")
         if self.tau_corr <= 0.0:
             raise ValueError("tau_corr pozitif olmalı")
+        if self.rtk_convergence < 0.0:
+            raise ValueError("rtk_convergence negatif olamaz")
+        if self.float_sigma > 0.0 and self.float_sigma < self.sigma_white:
+            raise ValueError(
+                "float_sigma, sigma_white'tan küçük olamaz: yakınsamadan "
+                "önceki hata yakınsamış halinden iyi olamaz"
+            )
         self.reset()
 
     def reset(self) -> None:
@@ -157,15 +189,28 @@ class Gnss:
             return [
                 Measurement(self.name, t, np.zeros(2), valid=False, sigma=np.zeros(2)),
                 Measurement(f"{self.name}.fix", t, [0.0], sigma=[0.0]),
+                Measurement(f"{self.name}.rtk", t, [0.0], sigma=[0.0]),
             ]
 
+        # RTK yakınsaması fix'ten **sonra** başlar: ilk fix anında konum
+        # metre mertebesinde, santimetre `rtk_convergence` saniye sonra.
+        converged = elapsed >= getattr(self, "_required", 0.0) + float(self.rtk_convergence)
+        if converged or self.float_sigma <= 0.0:
+            sigma_white, sigma_corr = float(self.sigma_white), float(self.sigma_corr)
+        else:
+            # Yakınsamadan önce beyaz bileşen float çözümün hatasıdır;
+            # ilintili kısım da onunla birlikte büyür (aynı kaynak).
+            sigma_white, sigma_corr = float(self.float_sigma), float(self.sigma_corr)
+            error = error * (self.float_sigma / max(self.sigma_white, 1e-9))
+
         pos = np.asarray(truth.p_n, dtype=float)[0:2] + error
-        if self.sigma_white > 0.0:
-            pos = pos + rng.normal(0.0, self.sigma_white, 2)
+        if sigma_white > 0.0:
+            pos = pos + rng.normal(0.0, sigma_white, 2)
         # Beyan edilen σ, iki bileşenin bileşkesi. İlintili kısmı beyaz gibi
         # beyan etmek kestirimciyi iyimser yapar -- T29'un aradığı hata.
-        sigma = float(math.hypot(self.sigma_white, self.sigma_corr))
+        sigma = float(math.hypot(sigma_white, sigma_corr))
         return [
             Measurement(self.name, t, pos, valid=True, sigma=np.full(2, sigma)),
             Measurement(f"{self.name}.fix", t, [1.0], sigma=[0.0]),
+            Measurement(f"{self.name}.rtk", t, [1.0 if converged else 0.0], sigma=[0.0]),
         ]

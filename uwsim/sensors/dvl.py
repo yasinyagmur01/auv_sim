@@ -25,6 +25,18 @@ huzme yalnızca kendi yönündeki hız bileşenini ölçer:
 Köşegen bir σ ile taklit etmek bu anizotropiyi yok eder; burada huzme
 bazında gürültü üretilip geometriden geri çözülür, yani anizotropi
 kendiliğinden doğar ve beyan edilen `sigma` da ondan türetilir.
+
+**Eğim zarfı (`max_tilt`) satın alma kararını değiştiren kalemdir.**
+Üreticiler kilidin geçerli olduğu bir eğim aralığı veriyor ve bu
+aralık dar: Cerulean Tracker 650 **0-10°**, DVL-75 0-20° (dikeyden).
+Ölçülen görev koşusunda eğim p95'i 4,5°, maksimumu 6,2° -- yani
+manevra sırasında Tracker 650 zarfın kenarında dolaşıyor.
+`half_angle` koni modeli bunu yakalamaz: huzmeler hâlâ zemini görür,
+ama üreticinin doğruluk iddiası o açıda geçerli değildir. Varsayılan
+`inf` (zarf yok) çünkü eski dosyalar bir zarf beyan etmiyor; beyan
+edilmemiş bir sınırı sessizce uygulamak eski ölçümleri geçersiz
+kılardı. Kaynak: `docs/ARASTIRMA_FAZ1.md` §4.2, Cerulean genel
+özellikler.
 """
 
 from __future__ import annotations
@@ -67,6 +79,10 @@ class Dvl:
         min_beams: Çözüm için gereken en az huzme sayısı (3).
         position: DVL'nin gövde çerçevesindeki konumu (m).
         allow_water_track: Zemin menzil dışındayken suya göre hız ölçülsün mü.
+        max_tilt: Kilidin geçerli olduğu en büyük eğim (rad, dikeyden).
+            Üstünde ölçüm **yoktur** (`valid=False`), çünkü üreticinin
+            doğruluk iddiası o açıda geçerli değildir. `inf` = zarf
+            beyan edilmemiş.
     """
 
     name: str = "dvl"
@@ -79,6 +95,7 @@ class Dvl:
     min_beams: int = 3
     position: np.ndarray = field(default_factory=lambda: np.zeros(3))
     allow_water_track: bool = True
+    max_tilt: float = float("inf")
     latency: float = 0.0
     jitter: float = 0.0
 
@@ -92,6 +109,8 @@ class Dvl:
             raise ValueError("üç bilinmeyen için en az 3 huzme gerekir")
         if not 0.0 <= self.beam_dropout <= 1.0:
             raise ValueError("beam_dropout [0, 1] aralığında olmalı")
+        if self.max_tilt <= 0.0:
+            raise ValueError("max_tilt pozitif olmalı (zarf yoksa inf)")
         self._beams = beam_directions(self.beam_angle)
         self._beams.setflags(write=False)
 
@@ -124,7 +143,25 @@ class Dvl:
         var = (sigma**2) * np.diag(inv) if sigma > 0.0 else np.zeros(3)
         return v, np.sqrt(np.maximum(var, 0.0))
 
+    def tilt(self, truth) -> float:
+        """Janus ekseninin (gövde +z) dikeyden sapması (rad).
+
+        Dört huzme gövde z ekseni etrafında simetriktir, yani zarfın
+        baktığı eksen gövde +z'dir; eğim gövdenin eğimidir.
+        """
+        axis_n = truth.rotation @ np.array([0.0, 0.0, 1.0])
+        return float(np.arccos(np.clip(abs(float(axis_n[2])), 0.0, 1.0)))
+
     def sample(self, t: float, truth, vehicle, env, rng) -> list[Measurement]:
+        if np.isfinite(self.max_tilt) and self.tilt(truth) > self.max_tilt:
+            # Eğim zarfının dışı: huzmeler zemini görse bile üreticinin
+            # doğruluk iddiası geçerli değil. Sessizce ölçüm üretmek,
+            # olmayan bir doğruluğu filtreye beyan etmek olurdu.
+            return [
+                Measurement(f"{self.name}.ground", t, np.zeros(3), valid=False, sigma=np.zeros(3)),
+                Measurement(f"{self.name}.water", t, np.zeros(3), valid=False, sigma=np.zeros(3)),
+                Measurement(f"{self.name}.lock", t, [0.0], sigma=[0.0]),
+            ]
         ranges = self.beam_ranges(truth, env)
         in_gate = (ranges >= self.min_range) & (ranges <= self.max_range) & np.isfinite(ranges)
         if self.beam_dropout > 0.0:

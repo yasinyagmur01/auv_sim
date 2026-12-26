@@ -46,8 +46,20 @@ satırı ve meta veri JSON'u).
 Deniz ortamı (liman/korunaklı koy). 3 dk hazırlık + **10 dk görev**. Araç
 otonom olarak su altından Kare 1 ve Kare 2'ye gidip her birinin içinde
 yüzeye çıkacak, kamerayla nesne tespit edip ekranda gösterecek, sonra
-varış noktasına dönüp yüzeye çıkacak. Puan: 20+20+15+15+30 = 100,
-`SP = GP × (kalan saniye / 600)`, bonuslarla maç başına en fazla 220.
+varış noktasına dönüp yüzeye çıkacak. Puan: 20 (Kare 1 yüzeye çıkış) +
+20 (Kare 2) + 15 (tespit ve gösterim) + 15 (doğru karede işaretleme) +
+30 (varış) = 100. `SP = GP × (kalan saniye / 600)` ve **yalnızca
+Tablo 3'ün tamamını** bitiren takımlara verilir; bonuslar azami 20.
+Maç başına en fazla 220 = 100 GP + 100 azami SP + 20 BP.
+
+Obje **tektir**, karelerden birinin içindedir, hangisinde olduğu
+kurayla belirlenir ve takıma önceden söylenmez (Madde 7.2.1). Araca
+takılı GPS seçeneğinde araç konum düzeltmesi için en fazla **5 kez** ve
+toplam **60 saniye** yüzeye çıkabilir (Madde 7.3.1).
+
+Maddelerin tamamı ve her birinin hangi dosyadaki hangi değeri
+belirlediği: `docs/SARTNAME_BULGULAR.md`. Kare boyu **4 m x 4 m**
+(Madde 7.2.1), varış kabul yarıçapı **4 m**.
 
 Araç kısıtları: ≤25 kg, hiçbir boyut >120 cm, ≤50 V DC, 20 m basınç
 dayanımı, bağlı kablo ≥50 m (otonomi sırasında yalnızca telemetri),
@@ -344,6 +356,53 @@ durumda ~0.05.
 **DVL'nin değeri (M9, 180 s):** DVL açıkken yatay RMSE 0.035 m
 (σ 0.729 m); DVL kapalıyken 164.859 m (σ 554.292 m) — 4700 kat.
 
+> **UYARI — aşağıdaki SP sayıları geçersiz.** Süre puanı artık yalnızca
+> Tablo 3'ün **tamamını** bitiren koşulara veriliyor (Madde 7.3.2,
+> sayfa 34; karar 228). Eski tanım kısmi başarıya da SP veriyordu, yani
+> buradaki ve `docs/VALIDATION.md`'deki bütün SP sayıları (36.47,
+> 33.67, 29.91) **şişkindir** ve yeniden koşulmalıdır. Özellikle
+> karar 226'nın dalgalı koşusu (80/100 GP) yeni tanımda **SP = 0**
+> alır. GP sayıları etkilenmedi. Puan **kalemleri** de değişti
+> (`kare1_tespit`/`kare2_tespit` -> `tespit_gosterim`/
+> `tespit_dogru_kare`), yani kalem bazlı eski ölçümler de yeniden
+> okunmalı.
+>
+> **Görev süreleri de geçersiz.** Kare boyu 10 m varsayımından 4 m'ye
+> indi (Madde 7.2.1, karar 227) ve arama deseni döngüsel oldu
+> (karar 233); aşağıdaki 397.62 s ve 370.66 s bitiş süreleri eski
+> geometriye ait. Düzeltmeden sonra ölçülen tek koşu (tohum 1, 600 s,
+> dalgasız, test takımı): Kare 1 tespiti t = 86.04 s, Kare 2 tespiti
+> t = 211.16 s, varış t = 349.88 s, GP 100/100. Kampanya sayıları
+> yeniden koşulmadı.
+>
+> **Hard-iron tablosu da yeniden ölçüldü** (karar 234): 4 m'lik karedeki
+> sıkı döngüsel desen aracı sürekli döndürdüğü için hard-iron çok daha
+> gözlemlenebilir oldu. Yatay hatalar ~2 kat düştü (kestirim 0.105 ->
+> 0.0485 m, kalibre 0.091 -> 0.0526 m) ve **yatay konumdaki sıralama
+> ters döndü**: kestirim artık kalibreden %8 iyi. Karar 214'ün
+> çekirdeği yaw'da ayakta (kalibre 0.1242° < kestirim 0.1653°).
+>
+> **Kilitlenme testi sessizce boşalmıştı; artık iki test var**
+> (karar 235). `test_ignoring_the_declared_bias_reproduces_the_lock_out`
+> HEAD'de (42f98c2) geçiyordu, çalışma ağacındaki **commit edilmemiş**
+> T47/T48 işiyle düşüyordu (DVL red oranı 0.0575, eşik > 0.30). Sebep
+> `uwsim/autonomy/nav.py`in yeni **yeniden kilitlenme** mekanizması:
+> bir kanalda kabul edilen son güncellemeden beri geçen boşluk
+> `reacquire_gap` (1.0 s) aştıkça o blok `max_inflation`a (50×) kadar
+> şişiriliyor, NIS kapısı genişliyor ve güncellemeler yeniden kabul
+> ediliyor. Ölçüldü: aynı koşuda `n_inflated = {"dvl": 20}`. Yani
+> mekanizma tam da testin üretmeye çalıştığı kilitlenmeyi kırıyordu ve
+> test, sapma disiplini bozulsa bile sessiz kalır hâle gelmişti.
+> Sebep dosya düzeyinde `nav.py`e (+ onu çağıran `mission/run.py`)
+> daraltıldı; `sensors/*` ve `eskf.py` tek başlarına yetmiyor.
+> `velocity_from_thrust` `nav.py`de yeni olduğu için ikisi ayrılamıyor.
+>
+> Çözüm: kilitlenme testi artık `reacquire_gap = inf` ile koşuyor
+> (ölçtüğü olgu o yol olmadan tanımlı) ve yeniden kilitlenmenin
+> kilitlenmeyi kırdığı **ayrı** bir testle ölçülüyor
+> (`test_the_reacquire_path_breaks_the_lock_out`). İki anahtar da test
+> tarafında çevriliyor; `nav.py` ve `run.py` değişmedi.
+
 **Görev (M10, tam 600 s koşu):** görev **397.62 s**'de tamamlandı,
 Kare 1 tespiti 121.0 s, Kare 2 tespiti 253.36 s, bitiş konumu
 (2.5, 0.3, 0.1), **202 s kaldı**. Puan: 100/100 GP,
@@ -519,10 +578,25 @@ numaralı. Bu liste **kısaldıkça değil, doğru kaldıkça** değerlidir.
    164). Kapalı döngü (sensör + kestirim + kontrol) vektörize edilmedi;
    görev kampanyaları tohum başına Python yükünü ödemeye devam ediyor ve
    onlar için doğru araç süreç düzeyinde paralellik.
-11. **Saha ölçüleri ve puan kalem dağılımı tahmindir.**
-    `configs/fields/teknofest_2027.yaml`'daki her değer ve her puan
-    kalemi `TBD — şartname` ile işaretli; `FieldGeometry.unknown_values()`
-    ve `unknown_scoring_values()` listeyi basıyor (karar 159, 176).
+11. **Puan kalemleri artık tahmin değil; saha ölçülerinin bir kısmı
+    hâlâ öyle.** Şartname okundu (`docs/SARTNAME_BULGULAR.md`,
+    kararlar 227-232): kalemler ve bonuslar Tablo 3/Tablo 4'ten birebir
+    alındı, `unknown_scoring_values()` **boş** dönüyor. Kare boyu da
+    bilindi (4 m x 4 m, Madde 7.2.1). Duran varsayımlar: `bottom_depth`
+    (Madde 4.3.1: deniz derinliği duyurulmadı; 20 m yalnızca Madde
+    4.1.1'in basınç dayanımı şartıdır), `start`, `arrival`, `bounds` ve
+    kare merkez koordinatları. `FieldGeometry.unknown_values()` listeyi
+    basmaya devam ediyor (karar 159).
+
+    **Şartnamenin gerektirip modellenmeyenler:** yüzeye çıkış
+    bütçesinin görev mantığına girmesi (ölçülüyor, cezası
+    uygulanmıyor -- karar 230), varışın **ekrandan** (kestirimden)
+    ölçülmesi (Madde 7.3.1), kablonun zorunlu olması (Madde 7.2.2;
+    repo onu isteğe bağlı bozucu tutuyor), kare ziyaret sırasının
+    seçimi, ceza puanları (Madde 7.3.2.3) ve Komuta Kontrol Yeterlilik
+    Testi'nin yazılım gereksinimleri (Madde 7.1.4/7.2.3 -- bu reponun
+    değil, projenin işi). Listenin tamamı
+    `docs/SARTNAME_BULGULAR.md` §8'de.
 12. **Örnek araç ileri seyirde yön kararsızdır** (karar 42, M8'de
     düzeltildi). Baskın mod pitch değil **yön** kararsızlığı: 0.8 m/s'te
     +1.692 1/s, özvektörü `r`, `yaw`, `v` ile baskın. Büyüme oranı

@@ -25,17 +25,20 @@ from typing import Any
 import numpy as np
 import yaml
 
+from uwsim.environment.cable import CableParams
 from uwsim.params import units
 from uwsim.params.loader import config_hash, load_param
 from uwsim.params.schema import ParamError, ParamSpec
 from uwsim.sensors.ahrs import Ahrs
 from uwsim.sensors.altimeter import Altimeter
 from uwsim.sensors.base import AxisErrors
+from uwsim.sensors.buoy import BuoyPosition
 from uwsim.sensors.depth import DepthSensor
 from uwsim.sensors.dvl import Dvl
 from uwsim.sensors.gnss import Gnss
 from uwsim.sensors.imu import Imu, TriadErrors
 from uwsim.sensors.magnetometer import Magnetometer
+from uwsim.sensors.velocity_aid import VelocityAid
 
 #: Parametre bloğu olmayan (ham) alanlar: tip seçimi ve serbest metin.
 _RAW_KEYS = frozenset({"type", "name", "note"})
@@ -55,11 +58,22 @@ _EXPECTED_DIM = {
     "tau_corr": units.DIM_TIME,
     "tau_filter": units.DIM_TIME,
     "position": units.DIM_LENGTH,
+    "segment_length": units.DIM_LENGTH,
+    "azimuth_tau": units.DIM_TIME,
+    "gps_tau": units.DIM_TIME,
+    "gps_sigma_white": units.DIM_LENGTH,
+    "gps_sigma_corr": units.DIM_LENGTH,
+    "fixed_offset": units.DIM_LENGTH,
+    "float_sigma": units.DIM_LENGTH,
+    "rtk_convergence": units.DIM_TIME,
     "min_range": units.DIM_LENGTH,
     "max_range": units.DIM_LENGTH,
     "sigma": units.DIM_LENGTH,
     "sigma_white": units.DIM_LENGTH,
     "sigma_corr": units.DIM_LENGTH,
+    "min_altitude": units.DIM_LENGTH,
+    "max_altitude": units.DIM_LENGTH,
+    "bias_tau": units.DIM_TIME,
     "bias_pa": "[mass] / [length] / [time] ** 2",
     "rho_assumed": units.DIM_DENSITY,
 }
@@ -196,10 +210,83 @@ def _build_dvl(spec: ParamSpec, prefix: str, name: str) -> Dvl:
         max_range=float(_get(spec, f"{prefix}.max_range", 60.0)),
         beam_sigma=float(_get(spec, f"{prefix}.beam_sigma", 0.0)),
         beam_dropout=float(_get(spec, f"{prefix}.beam_dropout", 0.0)),
+        # Zarf beyan edilmemişse `inf`: beyan edilmemiş bir sınırı
+        # sessizce uygulamak eski ölçümleri geçersiz kılardı.
+        max_tilt=float(_get(spec, f"{prefix}.max_tilt", float("inf"))),
         position=np.atleast_1d(
             np.asarray(_get(spec, f"{prefix}.position", np.zeros(3)), float)
         ).reshape(3),
     )
+
+
+def _build_velocity_aid(spec: ParamSpec, prefix: str, name: str) -> VelocityAid:
+    """Hız yardımı (görsel odometri / optik akış).
+
+    `sigma` ve `sigma_per_meter` eksen başına verilir; tek sayı verilirse
+    üç eksene yayılır. Yayma kolaylık değil, dürüstlük meselesi: görsel
+    odometride eksenler **eşit değildir** ve tek sayı yazan biri bunu
+    bilerek yazmış olmalı, kazara değil -- bu yüzden `source` alanı
+    zorunlu kalır ve neyin varsayıldığı dosyada görünür.
+    """
+
+    def _vec3(key: str, default: float) -> np.ndarray:
+        raw = _get(spec, f"{prefix}.{key}", None)
+        if raw is None:
+            return np.full(3, float(default))
+        arr = np.atleast_1d(np.asarray(raw, dtype=float))
+        return np.full(3, float(arr[0])) if arr.size == 1 else arr.reshape(3)
+
+    return VelocityAid(
+        **_common(spec, prefix, name),
+        # Anahtar adi `sigma_v`: `sigma` zaten altimetrede [length]
+        # olarak boyut denetimine bagli, hiz m/s. Ayni adi iki boyutla
+        # kullanmak sessiz bir birim tuzagi olurdu (karar 128).
+        sigma=_vec3("sigma_v", 0.02),
+        sigma_per_meter=_vec3("sigma_v_per_meter", 0.0),
+        scale_error=float(_get(spec, f"{prefix}.scale_error", 0.0)),
+        scale_error_per_meter=float(_get(spec, f"{prefix}.scale_error_per_meter", 0.0)),
+        bias_sigma=float(_get(spec, f"{prefix}.bias_sigma", 0.0)),
+        bias_tau=float(_get(spec, f"{prefix}.bias_tau", 60.0)),
+        min_altitude=float(_get(spec, f"{prefix}.min_altitude", 0.2)),
+        max_altitude=float(_get(spec, f"{prefix}.max_altitude", 4.0)),
+        dropout=float(_get(spec, f"{prefix}.dropout", 0.0)),
+        position=np.atleast_1d(
+            np.asarray(_get(spec, f"{prefix}.position", np.zeros(3)), float)
+        ).reshape(3),
+    )
+
+
+def velocity_channel(spec: ParamSpec) -> tuple[str, str] | None:
+    """Dosyadaki hız kaynağını bulur: `(kanal_adi, blok_onadi)`.
+
+    Araçta DVL de olabilir, görsel bir yardım da; kestirimciye hangisinin
+    bağlanacağını **dosya** söylemeli, çağıran değil. İkisi birden varsa
+    DVL kazanır (ölçümü doğrudandır) ve bu sıra burada tek yerde yazılı.
+    """
+    blocks = spec.raw.get("sensors", {})
+    for kind in ("dvl", "velocity_aid"):
+        for key in sorted(blocks):
+            block = blocks[key]
+            if isinstance(block, Mapping) and block.get("type") == kind:
+                name = str(block.get("name", key))
+                return f"{name}.ground", f"sensors.{key}"
+    return None
+
+
+def buoy_channel(spec: ParamSpec) -> tuple[str, str] | None:
+    """Dosyadaki şamandıra konum kaynağını bulur: `(kanal, blok_önadı)`.
+
+    `velocity_channel` ile aynı gerekçe: kestirimciye neyin bağlanacağını
+    **dosya** söylemeli, çağıran değil. Şamandıra bir GNSS'in yerine
+    geçmez, onun **yanına** gelir: biri yüzeyde seyrek ve bedeli zamanla
+    ödenen bir ölçüm, diğeri su altında sürekli.
+    """
+    blocks = spec.raw.get("sensors", {})
+    for key in sorted(blocks):
+        block = blocks[key]
+        if isinstance(block, Mapping) and block.get("type") == "buoy":
+            return str(block.get("name", key)), f"sensors.{key}"
+    return None
 
 
 def _build_gnss(spec: ParamSpec, prefix: str, name: str) -> Gnss:
@@ -211,6 +298,8 @@ def _build_gnss(spec: ParamSpec, prefix: str, name: str) -> Gnss:
         sigma_white=float(_get(spec, f"{prefix}.sigma_white", 0.0)),
         sigma_corr=float(_get(spec, f"{prefix}.sigma_corr", 0.0)),
         tau_corr=float(_get(spec, f"{prefix}.tau_corr", 60.0)),
+        rtk_convergence=float(_get(spec, f"{prefix}.rtk_convergence", 0.0)),
+        float_sigma=float(_get(spec, f"{prefix}.float_sigma", 0.0)),
         position=np.atleast_1d(
             np.asarray(_get(spec, f"{prefix}.position", np.zeros(3)), float)
         ).reshape(3),
@@ -233,6 +322,50 @@ def _build_mag(spec: ParamSpec, prefix: str, name: str) -> Magnetometer:
     )
 
 
+def _build_buoy(spec: ParamSpec, prefix: str, name: str) -> BuoyPosition:
+    """Yüzey şamandırası konum ölçümü.
+
+    Kablo özellikleri `<ön>.cable` altından okunur; verilmezse
+    `segment_length` ile varsayılan bir `CableParams` kurulur. İki yeri
+    ayrı tutmanın gerekçesi, kablo boyunun **iki** anlamı olması:
+    şartnamenin ≥50 m'lik toplam kablosu ve şamandıra ile araç
+    arasındaki kısa bölüm. Ofset hatası ikincisiyle orantılıdır ve
+    dosyada hangisinin yazıldığı görünmek zorundadır.
+    """
+    segment = float(_get(spec, f"{prefix}.segment_length", 12.0))
+    cable = CableParams(
+        length=segment,
+        diameter=float(_get(spec, f"{prefix}.cable.diameter", CableParams.diameter)),
+        mass_per_length=float(
+            _get(spec, f"{prefix}.cable.mass_per_length", CableParams.mass_per_length)
+        ),
+        cd_normal=float(_get(spec, f"{prefix}.cable.cd_normal", CableParams.cd_normal)),
+        bending_stiffness=float(
+            _get(spec, f"{prefix}.cable.bending_stiffness", CableParams.bending_stiffness)
+        ),
+        axial_stiffness=float(
+            _get(spec, f"{prefix}.cable.axial_stiffness", CableParams.axial_stiffness)
+        ),
+    )
+    fixed = _get(spec, f"{prefix}.fixed_offset", None)
+    return BuoyPosition(
+        **_common(spec, prefix, name),
+        segment_length=segment,
+        cable=cable,
+        angle_sigma=float(_get(spec, f"{prefix}.angle_sigma", 0.0)),
+        offset_fraction=float(_get(spec, f"{prefix}.offset_fraction", 0.0)),
+        azimuth_sigma=float(_get(spec, f"{prefix}.azimuth_sigma", 0.0)),
+        azimuth_tau=float(_get(spec, f"{prefix}.azimuth_tau", 300.0)),
+        gps_sigma_white=float(_get(spec, f"{prefix}.gps_sigma_white", 0.0)),
+        gps_sigma_corr=float(_get(spec, f"{prefix}.gps_sigma_corr", 0.0)),
+        gps_tau=float(_get(spec, f"{prefix}.gps_tau", 120.0)),
+        buoy_cd=float(_get(spec, f"{prefix}.buoy_cd", 1.0)),
+        buoy_area=float(_get(spec, f"{prefix}.buoy_area", 0.0314)),
+        wind_force=float(_get(spec, f"{prefix}.wind_force", 0.0)),
+        fixed_offset=None if fixed is None else float(fixed),
+    )
+
+
 def _build_ahrs(spec: ParamSpec, prefix: str, name: str) -> Ahrs:
     return Ahrs(
         **_common(spec, prefix, name),
@@ -247,12 +380,14 @@ def _build_ahrs(spec: ParamSpec, prefix: str, name: str) -> Ahrs:
 #: Tip adı -> kurucu. Tanınmayan tip hata verir.
 BUILDERS = {
     "ahrs": _build_ahrs,
+    "buoy": _build_buoy,
     "imu": _build_imu,
     "depth": _build_depth,
     "altimeter": _build_altimeter,
     "dvl": _build_dvl,
     "gnss": _build_gnss,
     "magnetometer": _build_mag,
+    "velocity_aid": _build_velocity_aid,
 }
 
 

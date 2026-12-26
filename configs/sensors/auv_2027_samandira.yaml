@@ -1,0 +1,259 @@
+# configs/sensors/auv_2027_samandira.yaml
+#
+# DVL'SIZ MIMARINin TAM TAKIMI -- araştırmanın önerdiği yol (Aday E).
+#
+# Dört katman, hepsi eldeki donanımla:
+#   Katman 1  mutlak konum   : kabloya bağlı kendi yapımı yüzey
+#                              şamandırası + Holybro H-RTK F9P   -> `buoy`
+#   Katman 2  ölü hesap      : itkiden model hızı + akıntı durumu
+#                              (`MissionSetup.model_velocity`)
+#   Katman 3  optik akış     : Ping irtifasıyla ölçekli, YALNIZ
+#                              0,5-2 m irtifada kilitli           -> `akis`
+#   Katman 4  kerteriz       : MAGYC sonrası manyetometre artığı   -> `mag`
+#
+# Toplam ek harcama ~182 USD (şamandıra gövdesi ~80, iki BNO055 açı
+# düğümü + potting ~60, bir 4" polikarbonat dome 42). Satın alınacak
+# DVL ya da akustik konumlandırma YOK.
+#
+# **Bu dosyanın ölçtüğü asıl soru:** 4 m'lik varış yarıçapı tutuyor mu,
+# hangi koşulda. Cevabı belirleyen tek kalem `buoy.azimuth_sigma`dır
+# (aşağıdaki kendi `source` notuna bak) ve o kalemin hiçbir kaynakta
+# sayısı yok.
+#
+# Gerçek avionik (2026-12-13 görseli): Pixhawk V6X, Bar30, Ping Sonar,
+# Holybro H-RTK F9P Helical, ZED 2i, Jetson Orin NX. **DVL YOK.**
+#
+# Gürültü büyüklükleri hâlâ YER TUTUCU (A1 Allan varyansı ölçülmedi).
+# Şamandıra ve hız yardımının sayıları `source` alanlarında
+# gerekçelendirildi; dayanak `docs/ARASTIRMA_FAZ1.md` §4.5, §8.5, §8.6,
+# §8.7 ve `docs/DECISIONS_FAZ1_EK.md`.
+#
+# Gürültü yoğunlukları SI kökündedir (rad/s/√Hz, m/s²/√Hz, Pa/√Hz).
+# Birim `dimensionless` yazılıdır çünkü pint bu birimleri ifade edemez;
+# gerçek birim `source` alanındadır.
+
+name: auv_2027_samandira
+
+sensors:
+  imu:
+    type: imu
+    note: "MEMS sınıfı, tüketici/endüstriyel arası"
+    rate_hz: {value: 200.0, unit: Hz, source: "YER TUTUCU -- tipik MEMS IMU çıkış oranı"}
+    latency: {value: 0.004, unit: s, source: "YER TUTUCU -- veri yolu + filtre gecikmesi"}
+    position:
+      value: [0.05, 0.0, -0.02]
+      unit: m
+      source: "YER TUTUCU -- CAD'den gelecek (IMU gövde orijninde değil)"
+    gyro:
+      noise_density:
+        value: 1.75e-4
+        unit: dimensionless
+        source: "YER TUTUCU -- rad/s/sqrt(Hz); 0.6 deg/sqrt(h) karsiligi"
+      bias_density:
+        value: 5.0e-6
+        unit: dimensionless
+        source: "YER TUTUCU -- rad/s/sqrt(s) bias rastgele yuruyusu"
+      limit:
+        value: 34.9
+        unit: dimensionless
+        source: "YER TUTUCU -- rad/s; +-2000 deg/s doyma"
+      lsb:
+        value: 1.33e-3
+        unit: dimensionless
+        source: "YER TUTUCU -- rad/s; 16 bit / +-2000 deg/s"
+    accel:
+      noise_density:
+        value: 1.2e-3
+        unit: dimensionless
+        source: "YER TUTUCU -- m/s^2/sqrt(Hz)"
+      bias_density:
+        value: 2.0e-5
+        unit: dimensionless
+        source: "YER TUTUCU -- m/s^2/sqrt(s)"
+      limit:
+        value: 157.0
+        unit: dimensionless
+        source: "YER TUTUCU -- m/s^2; +-16 g doyma"
+      lsb:
+        value: 4.8e-3
+        unit: dimensionless
+        source: "YER TUTUCU -- m/s^2; 16 bit / +-16 g"
+
+  depth:
+    type: depth
+    note: "Mutlak basinc sensoru. rho_assumed verilmedi: ideal kalibrasyon."
+    rate_hz: {value: 20.0, unit: Hz, source: "YER TUTUCU"}
+    latency: {value: 0.01, unit: s, source: "YER TUTUCU"}
+    noise_density:
+      value: 20.0
+      unit: dimensionless
+      source: "YER TUTUCU -- Pa/sqrt(Hz); ~2 mm su sutunu"
+    bias_pa: {value: 50.0, unit: Pa, source: "YER TUTUCU -- kalibrasyon artigi"}
+    k_dyn:
+      value: 0.0
+      unit: dimensionless
+      source: "ideal statik port varsayimi; akisa bakan port icin 1.0 denenmeli"
+    position:
+      value: [-0.1, 0.0, 0.0]
+      unit: m
+      source: "YER TUTUCU -- CAD'den gelecek"
+
+  altimeter:
+    type: altimeter
+    note: "Asagi bakan tek huzmeli iskandil -- Oto Irtifa girdisi"
+    rate_hz: {value: 10.0, unit: Hz, source: "YER TUTUCU"}
+    latency: {value: 0.02, unit: s, source: "YER TUTUCU -- akustik ucus suresi + isleme"}
+    half_angle:
+      value: 0.218
+      unit: dimensionless
+      source: "Blue Robotics Ping Sonar urun sayfasi -- rad; 25 derece huzme genisligi (-3 dB), RevB'de 30'dan daraltildi. ARASTIRMA_FAZ1 4.3 + kaynak 38"
+    min_range: {value: 0.3, unit: m, source: "Ping Sonar: tipik minimum 0.3 m (eski 30 derece surumde 0.5 m). ARASTIRMA_FAZ1 4.3"}
+    max_range: {value: 100.0, unit: m, source: "Ping Sonar: tipik kullanilabilir menzil 100 m. ARASTIRMA_FAZ1 4.3 (eski 50 m yer tutucuydu)"}
+    sigma: {value: 0.01, unit: m, source: "YER TUTUCU -- sabit bilesen; olculmedi, noise_fraction baskin (ARASTIRMA_FAZ1 4.3)"}
+    noise_fraction:
+      value: 0.005
+      unit: dimensionless
+      source: "Ping Sonar: menzil cozunurlugu menzilin %0.5'i (100 m'de ~50 cm, 2 m'de ~1 cm). ARASTIRMA_FAZ1 4.3"
+    dropout:
+      value: 0.10
+      unit: dimensionless
+      source: "Cerulean Tracker 650 Expectations benzesimi: yumusak camur / bitki ortusunde guven dususu, 0.05-0.20 mertebesi. ARASTIRMA_FAZ1 4.3"
+
+  gnss:
+    type: gnss
+    note: "Yalnizca anten su ustundeyken. Dikey bilesen yayinlanmaz."
+    rate_hz: {value: 1.0, unit: Hz, source: "YER TUTUCU"}
+    latency: {value: 0.1, unit: s, source: "YER TUTUCU"}
+    ttff: {value: 24.0, unit: s, source: "u-blox ZED-F9P Product Summary UBX-17005151: 'Cold starts 24 s'. ARASTIRMA_FAZ1 4.4"}
+    warm_ttff: {value: 2.0, unit: s, source: "ayni kaynak: 'Aided starts 2 s', 'Reacquisition 2 s'. ARASTIRMA_FAZ1 4.4"}
+    warm_hold: {value: 120.0, unit: s, source: "YER TUTUCU -- sicak baslatmanin gecerli kaldigi su alti suresi; datasheet bu pencereyi vermiyor"}
+    rtk_convergence: {value: 10.0, unit: s, source: "u-blox ZED-F9P: 'Convergence time RTK < 10 sec'. Fix geldigi an konum hala metre mertebesinde. ARASTIRMA_FAZ1 4.4"}
+    sigma_white: {value: 0.02, unit: m, source: "u-blox ZED-F9P RTK sabitlenmis: ~0.02 m. ARASTIRMA_FAZ1 4.4"}
+    float_sigma: {value: 1.5, unit: m, source: "RTK yakinsamadan once / tek basina cozum: 1.5-2.5 m CEP. ARASTIRMA_FAZ1 4.4"}
+    sigma_corr: {value: 0.02, unit: m, source: "RTK'da ilintili bilesen beyazla ayni mertebede; TAHMIN (datasheet ayirmiyor)"}
+    tau_corr: {value: 120.0, unit: s, source: "YER TUTUCU -- ilinti zaman sabiti"}
+    position:
+      value: [-0.2, 0.0, -0.15]
+      unit: m
+      source: "YER TUTUCU -- anten govde ustunde"
+
+  mag:
+    type: magnetometer
+    note: "Ham alan vektoru yayinlanir; kerteriz kestirimcinin isi"
+    rate_hz: {value: 20.0, unit: Hz, source: "YER TUTUCU"}
+    noise_density:
+      value: 30.0
+      unit: dimensionless
+      source: "YER TUTUCU -- nT/sqrt(Hz)"
+    hard_iron:
+      value: [180.0, 180.0, 120.0]
+      unit: dimensionless
+      source: "nT; MAGYC SONRASI artik. arXiv 2410.13827 saha verisi (VN-100 MEMS): kerteriz std 6.21 -> 0.57 derece. Yatay alan 25598 nT ile 0.57 derece = 255 nT enine ofset; buradaki [180,180,120] tam o enine buyuklugu veriyor. Kalibresiz hal (6.21 derece = 2785 nT) verify/report heading_bias_sweep ile kosuluyor. ARASTIRMA_FAZ1 8.2"
+    current_coupling:
+      value: [2.0, 1.0, -1.5]
+      unit: dimensionless
+      source: "YER TUTUCU -- nT/N; itici akiminin alan bozulmasi. MAGYC bunu COZMUYOR (her iki makale de sapmalari sabit varsayiyor); olculup ileri beslenmek zorunda. ARASTIRMA_FAZ1 8.2"
+
+  buoy:
+    type: buoy
+    note: "Yuzey samandirasi: GPS konumu + derinlik + kablo cikis acisi -> aracin yatay konumu"
+    rate_hz: {value: 1.0, unit: Hz, source: "F9P varsayilan cikis orani; sinirlayan GPS, kablo acisi degil (BNO055 100 Hz Euler verir)"}
+    latency: {value: 0.2, unit: s, source: "TAHMIN -- GPS fix (0.1 s) + kablo uzerinden telemetri; olculmedi"}
+    segment_length:
+      value: 12.0
+      unit: m
+      source: "Samandira ile arac arasindaki KISA DIKEY BOLUM (tasarim 10-15 m, ortasi). Kiyiya giden gevsek bolum AYRIDIR ve geometriye girmez: ofset hatasi toplam kablo boyuyla degil bu bolumle orantilidir. Sartname Madde 7.2.2 toplamda >=50 m zorunlu kiliyor; o 50 m'nin bu modele giren kismi 12 m. ARASTIRMA_FAZ1 8.5 + 8.7"
+    offset_fraction:
+      value: 0.02
+      unit: dimensionless
+      source: "Duz-bolum varsayiminin artigi (sarkma + olculmeyen gevseklik), bolum boyunun orani. US8437979B2 (smart tether): aci + derinlik + boy ucluden 0.5-1.5 m YA DA kablo boyunun %2-5'i; 'daha gergin bir kablonun daha yuksek dogruluk vermesi bekleniyor'. 0.02 ACI OLCULUYOR senaryosu; 0.05 patentin ust ucu; 1.0 azimut/geometri hic bilinmiyor. ARASTIRMA_FAZ1 8.5 + 8.7"
+    angle_sigma:
+      value: 0.0175
+      unit: dimensionless
+      source: "rad; kablo aci sensorunun KENDI hatasi (1 derece). Viel ve ark. 2023 kabloya IMU koyuyor ama sayilari OKUNAMADI (uc HAL aynasi da bot engelinde, ScienceDirect paywall). BNO055 icin tek bulgu bir forum anekdotu ('kisa 5 dakikalik dalista bir iki derece'). OLCULMUS DEGIL -- araştırma cevapsiz #16. Yatay hataya h*sec^2(a)*sigma_a olarak girer, yani derinlikle buyur"
+    azimuth_sigma:
+      value: 0.175
+      unit: dimensionless
+      source: "rad (10 derece); **MIMARININ EN ZAYIF HALKASI ve HICBIR KAYNAKTA SAYISI YOK** (araştırma cevapsiz #18). Yatay hataya r*sigma_psi olarak girer: 10 m'lik ofsette 10 derece = 1.75 m. Aci olculuyorsa aci dugumunun ikinci ekseninden + arac kerterizinden gelir; olculmuyorsa 'samandira aracin arkasindan suruklenir' varsayimina kalir ve ruzgar/akinti o izi carpittigi olcude hata kalir. URI tezi (2019) ofseti 'ruzgar, akinti ve derinligin belirledigi, gorece tutarli bir kablo ofseti' diyor, sayi vermiyor. BU DEGER SUPURULMEK UZERE KONDU, bir 'dogru deger'i yok: docs/VALIDATION_FAZ1_EK.md duyarlilik tablosu"
+    azimuth_tau:
+      value: 300.0
+      unit: s
+      source: "Azimut hatasi BEYAZ DEGIL: URI tezi 'gorece tutarli bir kablo ofseti' diyor, yani ruzgar ve akintiyla yavas degisen ilintili bir hata. 300 s TAHMIN (olculmedi); beyaz modellemek kestirimciye 'yeterince uzun ortalarsan duzelir' demek olurdu ve bu yanlis"
+    gps_sigma_white:
+      value: 0.02
+      unit: m
+      source: "Holybro H-RTK F9P (u-blox ZED-F9P), RTK SABITLENMIS: ~0.02 m. Samandira yuzeyde oldugu icin gokyuzu gorusu surekli, yani fix dalis boyunca korunur -- aracin kendi GNSS'inin 24 s soguk TTFF bedeli YOK. ARASTIRMA_FAZ1 4.3 + 4.4"
+    gps_sigma_corr:
+      value: 0.02
+      unit: m
+      source: "m; RTK'da ilintili bilesen beyazla ayni mertebede. TAHMIN -- datasheet ikisini ayirmiyor"
+    gps_tau: {value: 120.0, unit: s, source: "YER TUTUCU -- ilinti zaman sabiti"}
+    buoy_cd:
+      value: 1.0
+      unit: dimensionless
+      source: "Kure samandira. DFO yuzey toroid samandirasi baglama modeli; AYNI RAPOR 'bu tur samandiralar icin surukleme katsayilari pek doğrulukla bilinmiyor' diyor. Torpido bicimi ayni capta ON KAT az surukleme verir (C_d < 0.1, balina kopekbaligi etiketi calismasi) -- bicim ikinci kaldiractir. ARASTIRMA_FAZ1 8.6"
+    buoy_area:
+      value: 0.0314
+      unit: dimensionless
+      source: "m^2; O0.2 m kurenin kesit alani. 0.5 m/s bagil akista F = 4.0 N. ARASTIRMA_FAZ1 8.6"
+    wind_force:
+      value: 0.6
+      unit: dimensionless
+      source: "N; 10 m/s ruzgarda suyun ustunde kalan ~0.01 m^2 icin (hava rho 1.2, C_d 1.0). Yonu akintiyla ayni varsayiliyor. ARASTIRMA_FAZ1 8.6"
+    cable:
+      diameter:
+        value: 0.0076
+        unit: dimensionless
+        source: "m; Blue Robotics Fathom ROV Tether olculen capi (Khanmeh ve ark., Sci Data 2025;13:35). Eski 0.008 yuvarlanmis tahmindi"
+      mass_per_length:
+        value: 0.09
+        unit: dimensionless
+        source: "YER TUTUCU -- kg/m; Fathom icin dogrudan yayinlanmis bir deger bulunamadi"
+      cd_normal:
+        value: 1.2
+        unit: dimensionless
+        source: "Duz silindir. TITRESIM (strumming) altinda 3.5'e kadar cikar (MIT OCW 2.154 Ders 14): 0.5 m/s'de dik kablo kuvveti 61.5 N'dan 179 N'a. Tek deger EN IYI HALI varsayar; 1.2-3.5 taramasi docs/VALIDATION_FAZ1_EK.md. ARASTIRMA_FAZ1 8.6"
+      bending_stiffness:
+        value: 0.54
+        unit: dimensionless
+        source: "N*m^2; Fathom ROV Tether olculen egilme rijitligi (Khanmeh ve ark.). Zincir cozucusu ip modelidir ve bunu KULLANMAZ; burada durmasinin gerekcesi kablo seklinin onsuz kestirilemeyecegi (arastirma eksik #16)"
+      axial_stiffness:
+        value: 43000.0
+        unit: dimensionless
+        source: "N; Fathom olculen eksenel rijitligi. Cozucu boyu sabit kabul ediyor; 7 N'luk gerilimde uzama %0.016, yani ihmal dogru ve bu sayi o ihmali olculebilir kiliyor"
+
+  akis:
+    type: velocity_aid
+    note: "El yapimi gorsel DVL: asagi bakan kamera optik akisi x Ping irtifasi"
+    rate_hz: {value: 20.0, unit: Hz, source: "TAHMIN -- kare orani"}
+    latency: {value: 0.06, unit: s, source: "TAHMIN -- akis cozumu VO'dan hafif"}
+    sigma_v:
+      value: [0.010, 0.010, 0.300]
+      unit: dimensionless
+      source: "TAHMIN -- m/s; irtifadan bagimsiz taban. Dikey eksen (z) optik akisla gozlemlenemez: 0.3 m/s ile fiilen bilgisiz birakiliyor"
+    sigma_v_per_meter:
+      value: [0.006, 0.006, 0.0]
+      unit: dimensionless
+      source: "(m/s)/m; sigma_v = (sigma_px/f)*h*fps, sigma_px 0.2 px (KLT alt piksel), f 525 px (ZED 2i HD720), 15 Hz -> k = 0.006 1/s. 2 m'de 0.011 m/s. ARASTIRMA_FAZ1 8.3 (turetme orada, kaynak bulunamadi)"
+    scale_error:
+      value: 0.005
+      unit: dimensionless
+      source: "Ping Sonar menzil cozunurlugu menzilin %0.5'i; hiz = akis x irtifa oldugu icin dogrudan %0.5 hiz OLCEK hatasi (sistematik, gurultu degil). ARASTIRMA_FAZ1 4.3 zincir etkisi + 8.3. Kamera kalibrasyonundan gelen pay AYRI dosyalarda (vio / vio_perspektif / vio_kalibresiz)"
+    bias_sigma:
+      value: 0.025
+      unit: dimensionless
+      source: "m/s; UW-VO %0.8-2.1 surukleme (arXiv 1806.05842) 0.5 m/s hizda 0.004-0.010 m/s ilintili yanliliga karsilik gelir, ama o EN IYI hal (temiz su, iyi doku). Liman suyu icin 0.02-0.03 bandinin ortasi. ARASTIRMA_FAZ1 4.1"
+    bias_tau: {value: 40.0, unit: s, source: "TAHMIN -- sahne degisim olcegi; olculmedi (AQUA-SLAM anahtar kare penceresi 10 kare = 0.5 s, TURTLMap DVL 4-15 Hz; ikisi de bu olcegi vermiyor). ARASTIRMA_FAZ1 4.1"}
+    min_altitude: {value: 0.3, unit: m, source: "TAHMIN -- odak siniri, olculmedi. ARASTIRMA_FAZ1 4.1 bu alani acikca DEGISMEDI birakiyor"}
+    max_altitude:
+      value: 2.0
+      unit: m
+      source: "GORUS mesafesi ('iyi gun'). Sensors 18(12):4476 kanal satiri: 16 NTU / Secchi 0.5 m -> ~1 m menzil; i2s liman 4-8 NTU -> ~0.5 m. Eski 4.0 m TAHMIN'i yaklasik DORT KAT iyimserdi. Kotu gun (1.0 m) ayri senaryo. ARASTIRMA_FAZ1 Eksen 8 + 4.1"
+    dropout:
+      value: 0.25
+      unit: dimensionless
+      source: "AQUA-SLAM Tablo I: isik kapali dizilerde MoCap kapsamasi %18.97; TURTLMap'te kapsama %18.97-99.67 arasinda degisiyor. Dokusuz zeminde kilit kaybi %5 degil onlarca; 0.15-0.40 bandinin ortasi. ARASTIRMA_FAZ1 4.1"
+    position:
+      value: [0.0, 0.0, 0.15]
+      unit: m
+      source: "YER TUTUCU -- govde altinda, asagi bakan; CAD'den gelecek. Asagi bakan akis kamerasi icin dogru olan bu (pruva kamerasi tespit icindir, bu model disi). ARASTIRMA_FAZ1 8.4"

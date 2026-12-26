@@ -17,20 +17,22 @@ squares:
   - name: kare1
     x: 40.0
     y: -15.0
-    size: 10.0
+    size: 4.0
     heading_deg: 0.0
     hysteresis: 0.25
-    source: "TBD — şartname"
+    source: "Madde 7.2.1 (en az 4 m x 4 m)"
   - name: kare2
     x: 80.0
     y: 15.0
-    size: 10.0
+    size: 4.0
     heading_deg: 0.0
     hysteresis: 0.25
-    source: "TBD — şartname"
+    source: "Madde 7.2.1 (en az 4 m x 4 m)"
 
 sources:
   start: "TBD — şartname (kalkış platformu)"
   arrival: "TBD — şartname (varış yüzeyi)"
-  bottom_depth: "TBD — şartname madde 4.2.1 (zemin derinliği)"
+  # 20 m **yalnızca basınç dayanımı** şartıdır (Madde 4.1.1); deniz
+  # derinliği Madde 4.3.1 uyarınca "daha sonra duyurulur" ve hâlâ TBD.
+  bottom_depth: "TBD — şartname madde 4.3.1 (deniz derinliği duyurulmadı; 20 m madde 4.1.1 basınç dayanımıdır, dip derinliği değil)"
   bounds: "TBD — şartname (saha sınırları)"

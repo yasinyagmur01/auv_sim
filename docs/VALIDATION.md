@@ -3,6 +3,15 @@
 > Bu dosya `python -m uwsim.verify.report` ile **üretilir**; elle
 > düzenlenmemelidir. Her sayı o koşuda gerçekten ölçülmüştür.
 
+> **UYARI — ölçülmüş SP sayıları geçersiz.** Şartname okunduktan sonra
+> süre puanının tanımı değişti: `SP` artık yalnızca Tablo 3'ün
+> **tamamını** bitiren koşulara veriliyor (Madde 7.3.2, sayfa 34;
+> karar 228). Bu belgede ve `docs/HANDOVER.md`'de geçen bütün SP
+> sayıları (36.47, 33.67, 29.91 dahil) düzeltmeden **önceki** tanıma
+> aittir ve kısmi başarıda şişkindir. Kampanya ve Monte Carlo SP
+> dağılımları **yeniden koşulmalıdır**; bu belge yeniden üretilince
+> sayılar yeni tanımla gelir. GP sayıları etkilenmedi.
+
 - `uwsim` sürümü: 0.1.0
 - kaynak etiketi: `sim` (yarışma yazılımına asla girmez)
 - Python: 3.12.10, NumPy: 2.5.1
@@ -225,21 +234,22 @@ işlevlerinden üretiliyor, elle tutulmuyor.
 
 ### Saha geometrisi
 
-`arrival`, `bottom_depth`, `bounds`, `squares.kare1`, `squares.kare2`, `start`
+`arrival`, `bottom_depth`, `bounds`, `start`
 
 ### Puan kalemleri
 
 | kalem | puan | tür | kaynak |
 |---|---|---|---|
-| Kare 1 içinde yüzeye çıkış | 20 | GP | TBD — şartname |
-| Kare 2 içinde yüzeye çıkış | 20 | GP | TBD — şartname |
-| Kare 1'de nesne tespiti | 15 | GP | TBD — şartname |
-| Kare 2'de nesne tespiti | 15 | GP | TBD — şartname |
-| varış noktasına dönüş ve yüzeye çıkış | 30 | GP | TBD — şartname |
-| tam otonom koşu (operatör girdisi yok) | 60 | BONUS | TBD — şartname |
-| süre bonusu (dağılımı açıklanmadı) | 60 | BONUS | TBD — şartname |
+| Kare 1 içinde yüzeye çıkış | 20 | GP | Şartname Tablo 3/Tablo 4, Madde 7.3.2 |
+| Kare 2 içinde yüzeye çıkış | 20 | GP | Şartname Tablo 3/Tablo 4, Madde 7.3.2 |
+| objenin kamera ile tespiti ve komuta kontrol yazılımında gösterimi | 15 | GP | Şartname Tablo 3/Tablo 4, Madde 7.3.2 |
+| obje konumunun haritada doğru karede işaretlenmesi | 15 | GP | Şartname Tablo 3/Tablo 4, Madde 7.3.2 |
+| varış noktasına dönüş ve yüzeye çıkış | 30 | GP | Şartname Tablo 3/Tablo 4, Madde 7.3.2 |
+| Kusursuz Seyir Bonusu: Kare 1, Kare 2 ve varış dışında hiç yüzeye çıkmadan Tablo 3'ün tamamı (yalnızca araca takılı GPS ile) | 10 | BONUS | Şartname Tablo 3/Tablo 4, Madde 7.3.2 |
+| Tespit Kaydı Bonusu: tespit zamanı ve objenin tahmini koordinatı ekranda yazılı | 5 | BONUS | Şartname Tablo 3/Tablo 4, Madde 7.3.2 |
+| Kare Giriş Bildirimi Bonusu: her iki kareye girişte ekranda kare adı ve giriş zamanı | 5 | BONUS | Şartname Tablo 3/Tablo 4, Madde 7.3.2 |
 
-Toplamlar şartnameden; **kalem dağılımı çıkarımdır** (7 kalem `TBD` işaretli, karar 176).
+Kalemler ve bonuslar Tablo 3 ve Tablo 4'ten **birebir** alındı; 0 kalem `TBD` işaretli (karar 227). Artakalan varsayım puanlamada değil, **saha geometrisinde**.
 
 
 ## 8. Yeniden üretme

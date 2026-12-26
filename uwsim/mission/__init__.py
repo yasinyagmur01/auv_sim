@@ -19,21 +19,30 @@ from uwsim.mission.fsm import (
     verify_no_deadlock,
 )
 from uwsim.mission.scoring import (
+    ARRIVAL_RADIUS,
     BONUS_ITEMS,
+    MAX_SURFACE_SECONDS,
+    MAX_SURFACINGS,
     MISSION_SECONDS,
     SCORE_ITEMS,
+    TOTAL_BONUS,
     TOTAL_GP,
     ScoreCard,
     match_points,
     score_run,
     score_table,
+    surface_budget,
     unknown_scoring_values,
 )
 
 __all__ = [
+    "ARRIVAL_RADIUS",
     "BONUS_ITEMS",
+    "MAX_SURFACE_SECONDS",
+    "MAX_SURFACINGS",
     "MISSION_SECONDS",
     "SCORE_ITEMS",
+    "TOTAL_BONUS",
     "TOTAL_GP",
     "MissionGuidance",
     "MissionProfile",
@@ -42,6 +51,7 @@ __all__ = [
     "score_run",
     "score_table",
     "square_search",
+    "surface_budget",
     "unknown_scoring_values",
     "DEFAULT_HYSTERESIS",
     "TERMINAL",

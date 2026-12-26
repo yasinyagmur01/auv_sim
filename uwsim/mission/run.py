@@ -28,7 +28,7 @@ import numpy as np
 from uwsim.autonomy.allocation import ThrusterLimits
 from uwsim.autonomy.control import ControllerConfig, VehicleController
 from uwsim.autonomy.eskf import NominalState
-from uwsim.autonomy.nav import EskfEstimator, eskf_config_from_sensors
+from uwsim.autonomy.nav import EskfEstimator, eskf_config_from_sensors, velocity_from_thrust
 from uwsim.autonomy.stack import ControlAutonomy
 from uwsim.core.scheduler import ClosedLoopResult, build_closed_loop, run_closed_loop
 from uwsim.core.state import State
@@ -93,6 +93,23 @@ class MissionSetup:
     yaw0: float = 0.0
     gnss: bool = False
     estimate_mag_bias: bool = False
+    #: Birincil hız yardımı kilidini kaybettiğinde aracın kendi
+    #: modelinden sözde-hız ölçümü üretilsin mi. Varsayılan **hayır**:
+    #: model suya göre hız verir ve akıntıda yanlıştır; açmak bir
+    #: varsayımı ölçüm yerine koymaktır ve bilerek yapılmalı.
+    model_velocity: bool = False
+    model_velocity_sigma: float = 0.15
+    #: Yüzey şamandırasının konum düzeltmesi filtreye bağlansın mı.
+    #: Sensör dosyasında bir `buoy` bloğu **yoksa** bu bayrağın hiçbir
+    #: etkisi olmaz: kanal zaten yoktur. Varsayılan **evet**, çünkü
+    #: şamandıra bu mimarinin Katman 1'idir; kapatılabilir olmasının tek
+    #: nedeni "şamandırasız ne olurdu" kıyasının koşulabilmesi.
+    buoy: bool = True
+    #: Yatay akıntıyı filtre durumuna ekler (+2 durum). Modele dayalı
+    #: ölü hesap **suya göre** hız verir; akıntı durum değilse o ölçüm
+    #: sistematik olarak yanlıştır (`Eskf.update_water_velocity`).
+    #: Varsayılan kapalı: eski ölçümler 15 durumlu yola ait.
+    estimate_current: bool = False
     profile: MissionProfile = dataclasses.field(default_factory=MissionProfile)
     overrides: Mapping[str, float] = dataclasses.field(default_factory=dict)
     extra_sources: Sequence[Any] = ()
@@ -126,6 +143,8 @@ class MissionRun:
 TILT_P95 = math.radians(5.0)
 ACCEL_P95 = 0.3
 THRUST_RMS = 20.0
+#: Ölçek hatasını m/s'ye çevirmek için tipik seyir hızı (m/s).
+CRUISE_SPEED = 0.6
 
 
 def extra_sigma_from_sensors(
@@ -136,6 +155,7 @@ def extra_sigma_from_sensors(
     tilt: float = TILT_P95,
     accel: float = ACCEL_P95,
     thrust: float = THRUST_RMS,
+    speed: float = CRUISE_SPEED,
 ) -> dict[str, float]:
     """Dosyada beyan edilmiş ama kompanze edilmeyen sapmaları σ'ya çevirir.
 
@@ -177,9 +197,25 @@ def extra_sigma_from_sensors(
     if value > 0.0:
         out["depth"] = value
 
-    dvl_latency = float(_get(spec, "sensors.dvl.latency", 0.0) or 0.0)
-    if dvl_latency > 0.0:
-        out["dvl"] = dvl_latency * accel
+    # Hız kanalı: DVL de olabilir, görsel yardım da. Kanal adı
+    # `nav.py` içinde tarihsel olarak "dvl"dir ve `extra_sigma` anahtarı
+    # da odur; burada okunan blok dosyadaki gerçek sensördür.
+    from uwsim.sensors.config import velocity_channel
+
+    found = velocity_channel(spec)
+    if found is not None:
+        _, prefix = found
+        terms = [float(_get(spec, f"{prefix}.latency", 0.0) or 0.0) * accel]
+        # Ölçek hatası hıza **orantılı** bir sistematiktir: seyir hızıyla
+        # çarpılarak m/s'ye çevrilir. Kalibre edilmemiş düz pencere
+        # kırılması tam olarak buraya düşer.
+        terms.append(float(_get(spec, f"{prefix}.scale_error", 0.0) or 0.0) * speed)
+        # İlintili sürüklenme beyaz değildir; σ'ya katmak tam çözüm
+        # değil ama beyan edileni yok saymaktan iyidir (karar 202).
+        terms.append(float(_get(spec, f"{prefix}.bias_sigma", 0.0) or 0.0))
+        value = math.sqrt(sum(x * x for x in terms))
+        if value > 0.0:
+            out["dvl"] = value
 
     hard_iron = np.atleast_1d(
         np.asarray(_get(spec, "sensors.mag.hard_iron", np.zeros(3)), dtype=float)
@@ -194,6 +230,27 @@ def extra_sigma_from_sensors(
     sigma_corr = float(_get(spec, "sensors.gnss.sigma_corr", 0.0) or 0.0)
     if sigma_corr > 0.0:
         out["gnss"] = sigma_corr
+
+    # Şamandıra: ilintili GPS hatası ve **ilintili azimut hatası**.
+    # İkincisi bu mimarinin baskın kalemi: yatay hataya `r·σ_ψ` olarak
+    # girer ve `r` kablo geometrisinden gelir. Sensörün kendi beyan
+    # ettiği σ o anki ölçülen ofseti kullanıyor; buradaki ek, azimut
+    # hatasının **ilintili** (beyaz değil) olmasının karşılığıdır.
+    from uwsim.sensors.config import buoy_channel
+
+    found = buoy_channel(spec)
+    if found is not None:
+        _, prefix = found
+        segment = float(_get(spec, f"{prefix}.segment_length", 0.0) or 0.0)
+        terms = [
+            float(_get(spec, f"{prefix}.gps_sigma_corr", 0.0) or 0.0),
+            # Azimut hatası ilintilidir: ortalama alarak sönmez. En kötü
+            # hâl ofsetin geometrik üst sınırıdır (kablo tam gergin).
+            segment * float(_get(spec, f"{prefix}.azimuth_sigma", 0.0) or 0.0),
+        ]
+        value = math.sqrt(sum(x * x for x in terms))
+        if value > 0.0:
+            out["buoy"] = value
 
     return out
 
@@ -233,21 +290,47 @@ def run_mission(setup: MissionSetup | None = None, **kwargs) -> MissionRun:
     # **12σ** demek: NIS kapısı (30) DVL güncellemelerinin **%64'ünü**
     # reddediyordu. Sonuç sessiz bir kilitlenme: reddetme -> hız
     # sürüklenmesi -> daha büyük artık -> daha çok reddetme (karar 200).
-    dvl_position = _get(sensor_spec, "sensors.dvl.position", None)
+    # Hız kaynağı dosyadan belirlenir: DVL yoksa görsel yardım, o da
+    # yoksa kanal None kalır ve filtre hız güncellemesi almaz. Çağıranın
+    # kanal adını bilmesi gerekmez (karar 199'un aynı mantığı).
+    from uwsim.sensors.config import buoy_channel as _buoy_channel
+    from uwsim.sensors.config import velocity_channel as _velocity_channel
+
+    _buoy = _buoy_channel(sensor_spec)
+    buoy_ch = _buoy[0] if (_buoy is not None and setup.buoy) else None
+    if _buoy is not None and buoy_ch is None:
+        # Şamandıra kapalıyken sensörü örneklemeye devam etmek saf
+        # israftı: her örnek bir kablo statiği çözümü (ikiye bölme ×
+        # `solve_static`) koşturuyor ve profil, şamandırasız koşuların
+        # **%30'unu** burada geçirdiğini gösterdi -- kimsenin okumadığı
+        # bir kanal için. RNG akışı sensör adının hash'inden türediği
+        # için (`sensors.base.sensor_rng`) bir sensörü listeden çıkarmak
+        # diğerlerinin gürültüsünü kaydırmaz.
+        sensors = [s for s in sensors if s.name != _buoy[0]]
+    _found = _velocity_channel(sensor_spec)
+    velocity_ch = None if _found is None else _found[0]
+    dvl_position = None if _found is None else _get(sensor_spec, f"{_found[1]}.position", None)
     extra_sigma = extra_sigma_from_sensors(sensor_spec, rho=float(env.rho), g=float(env.g))
     if setup.estimate_mag_bias:
         # Sapma kestiriliyorsa onu bir de ölçüm kovaryansına gömmek çifte
         # sayma olur: filtre hem düzeltmeye çalışır hem de güvenmez.
         extra_sigma.pop("mag", None)
     estimator = EskfEstimator(
-        config=eskf_config_from_sensors(sensor_spec, estimate_mag_bias=setup.estimate_mag_bias),
+        config=eskf_config_from_sensors(
+            sensor_spec,
+            estimate_mag_bias=setup.estimate_mag_bias,
+            estimate_current=setup.estimate_current,
+        ),
         nominal0=NominalState(
             p_n=np.array([0.0, 0.0, float(setup.z0)]),
             q=np.array([np.cos(setup.yaw0 / 2.0), 0.0, 0.0, np.sin(setup.yaw0 / 2.0)], dtype=float),
         ),
+        dvl_channel=velocity_ch,
         dvl_position=dvl_position,
         extra_sigma=extra_sigma,
+        model_velocity_sigma=setup.model_velocity_sigma,
         gnss_channel="gnss" if setup.gnss else None,
+        buoy_channel=buoy_ch,
     )
     guidance = MissionGuidance(
         geometry,
@@ -275,6 +358,17 @@ def run_mission(setup: MissionSetup | None = None, **kwargs) -> MissionRun:
         env=env,
         voltage=setup.voltage,
     )
+    if setup.model_velocity:
+        # Kestirimci dağıtıcıyı göremez; bağ bir geri çağrıyla kurulur.
+        # Okunan `last_allocation` bir kontrol periyodu eskidir (ZOH ile
+        # aynı mantık) ve bu doğru olandır: o anki itki daha komut
+        # edilmedi bile.
+        def _model_velocity(_autonomy=autonomy, _vehicle=vehicle):
+            alloc = _autonomy.last_allocation
+            return None if alloc is None else velocity_from_thrust(_vehicle, alloc.f)
+
+        estimator.model_velocity = _model_velocity
+
     state0 = State(
         p_n=np.array([0.0, 0.0, float(setup.z0)]),
         q=np.array([np.cos(setup.yaw0 / 2.0), 0.0, 0.0, np.sin(setup.yaw0 / 2.0)]),

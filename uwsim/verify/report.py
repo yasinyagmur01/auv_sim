@@ -438,6 +438,98 @@ def _wave_section() -> str:
     return "\n".join(lines) + "\n"
 
 
+#: Kerteriz hatasının üç ölçülmüş noktası (derece).
+#: `0.57` MAGYC sonrası, `6.21` ham -- ikisi de arXiv:2410.13827'nin
+#: saha verisinden (MBARI ROV *Doc Ricketts*, VN-100 **MEMS** IMU,
+#: yani bizim sınıfımız, FOG değil). `2.66` aradaki benzetim noktası
+#: (aynı makalenin Tablo I'i, MAGYC-BFG geniş hareket aralığında 2.659).
+HEADING_BIAS_POINTS = (0.57, 2.66, 6.21)
+
+#: Yanal hatanın hesaplandığı bacak uzunluğu (m): 600 s görev,
+#: ~0,5 m/s ortalama hız -> ~300 m kat edilen yol.
+HEADING_SWEEP_LEG = 300.0
+
+
+def heading_bias_sweep(points=HEADING_BIAS_POINTS, leg: float = HEADING_SWEEP_LEG):
+    """Kerteriz hatası -> ölü hesapta yanal hata; eşdeğer hard-iron ofseti.
+
+    **Bu tablo araştırmanın en önemli sonucudur** ve simülasyonda
+    koşulabilir hâlde durmak zorundaydı. Ölü hesapta yanal hata
+
+        e_yanal = yol × sin(θ)
+
+    yani ±%0,1 doğruluklu bir DVL bile 1°'lik kerteriz yanlılığıyla
+    4 m'lik varış yarıçapını kaçırır (300 m'de 5,2 m). 8 iticili,
+    Li-ion bataryalı 14 kg'lık bir araçta manyetometrenin sert/yumuşak
+    demir hatası 2-5° mertebesindedir. Sonuç: **para hıza değil,
+    kerterize harcanmalı.**
+
+    Üçüncü sütun o açının **eşdeğer sert-demir ofsetini** verir:
+    `|m_yatay|·tan(θ)`, yani sensör dosyasına yazılacak nT cinsinden
+    sayı. Böylece tablo bir kıyas değil, bir **konfigürasyon reçetesi**
+    olur: `sensors.mag.hard_iron`ın enine büyüklüğü bu sütundur.
+
+    Kaynaklar: arXiv:2410.13827 (kerteriz std 6,21° -> 0,57°,
+    VN-100 MEMS, MBARI saha verisi), arXiv:2412.09690 (ölü hesap konum
+    hatası %10 -> %0,5), `docs/ARASTIRMA_FAZ1.md` §2.1 ve §8.2.
+
+    Returns:
+        `(derece, yanal_hata_m, esdeger_hard_iron_nT)` üçlülerinin listesi.
+    """
+    from uwsim.sensors.magnetometer import field_ned
+
+    field = np.asarray(field_ned(), dtype=float)
+    horizontal = float(math.hypot(field[0], field[1]))
+    out = []
+    for deg in points:
+        rad = math.radians(float(deg))
+        out.append((float(deg), float(leg) * math.sin(rad), horizontal * math.tan(rad)))
+    return out
+
+
+def _heading_section() -> str:
+    """Kerteriz taramasını tabloya çevirir."""
+    rows = [
+        [f"{deg:.2f}", f"{lateral:.1f}", f"{nt:.0f}", "EVET" if lateral <= 4.0 else "hayır"]
+        for deg, lateral, nt in heading_bias_sweep()
+    ]
+    return "\n".join(
+        [
+            "Ölü hesapta yanal hata `yol × sin(θ)`; bacak 300 m (600 s görev,",
+            "~0,5 m/s). Üçüncü sütun o açının eşdeğer sert-demir ofseti",
+            "(`|m_yatay|·tan θ`, yatay alan 25598 nT) -- yani",
+            "`sensors.mag.hard_iron`ın enine büyüklüğü.",
+            "",
+            _table(
+                [
+                    "kerteriz hatası (°)",
+                    "300 m'de yanal (m)",
+                    "eşdeğer hard-iron (nT)",
+                    "4 m tutar mı",
+                ],
+                rows,
+            ),
+            "",
+            "0,57° MAGYC **sonrası**, 6,21° **ham** -- ikisi de VN-100 MEMS",
+            "IMU'yla, MBARI saha verisinde ölçülmüş (arXiv:2410.13827). Tek bir",
+            "kalibrasyon yordamı 300 m'lik bacakta on kat kazandırıyor ve",
+            "**bedava**. Buna karşılık sekiz-çizme / elipsoit uydurma, dar",
+            "hareket aralığında (roll ±180°, pitch ±15°, kerteriz ±90° --",
+            "nozullu 14 kg'lık bir araçla sahada yapılabilecek olan budur)",
+            "**ham veriden bile kötü** sonuç veriyor: 50,842° > 28,864°",
+            "(arXiv:2410.13827 Tablo I). Yani kalibrasyonun **yordamı**",
+            "seçilmeden kazanç garanti değil.",
+            "",
+            "**Modellenmeyen kalan:** itici akımının dinamik manyetik",
+            "bozulması. MAGYC'in her iki makalesi de sapmaları **sabit**",
+            "varsayıyor; `sensors.mag.current_coupling` (nT/N) tam olarak o",
+            "etkidir ve MAGYC onu çözmez. İtki komutundan ileri beslemeli",
+            "düzeltme ayrı ölçülmek zorunda.",
+            "",
+        ]
+    )
+
+
 def _assumption_section() -> str:
     """Varsayım olan her değeri **adıyla** listeler.
 
@@ -480,12 +572,18 @@ def _assumption_section() -> str:
             f"| {row['description']} | {row['points']:.0f} | "
             f"{row['kind'].upper()} | {row['source']} |"
         )
-    lines += [
-        "",
-        f"Toplamlar şartnameden; **kalem dağılımı çıkarımdır** "
-        f"({len(unknown_score)} kalem `TBD` işaretli, karar 176).",
-        "",
-    ]
+    if unknown_score:
+        note = (
+            f"Toplamlar şartnameden; **kalem dağılımı çıkarımdır** "
+            f"({len(unknown_score)} kalem `TBD` işaretli, karar 176)."
+        )
+    else:
+        note = (
+            f"Kalemler ve bonuslar Tablo 3 ve Tablo 4'ten **birebir** alındı; "
+            f"{len(unknown_score)} kalem `TBD` işaretli (karar 227). "
+            f"Artakalan varsayım puanlamada değil, **saha geometrisinde**."
+        )
+    lines += ["", note, ""]
     return "\n".join(lines) + "\n"
 
 
@@ -496,6 +594,15 @@ def build_report(n_samples: int = 24) -> str:
         "",
         "> Bu dosya `python -m uwsim.verify.report` ile **üretilir**; elle",
         "> düzenlenmemelidir. Her sayı o koşuda gerçekten ölçülmüştür.",
+        "",
+        "> **UYARI — ölçülmüş SP sayıları geçersiz.** Şartname okunduktan sonra",
+        "> süre puanının tanımı değişti: `SP` artık yalnızca Tablo 3'ün",
+        "> **tamamını** bitiren koşulara veriliyor (Madde 7.3.2, sayfa 34;",
+        "> karar 228). Bu belgede ve `docs/HANDOVER.md`'de geçen bütün SP",
+        "> sayıları (36.47, 33.67, 29.91 dahil) düzeltmeden **önceki** tanıma",
+        "> aittir ve kısmi başarıda şişkindir. Kampanya ve Monte Carlo SP",
+        "> dağılımları **yeniden koşulmalıdır**; bu belge yeniden üretilince",
+        "> sayılar yeni tanımla gelir. GP sayıları etkilenmedi.",
         "",
         f"- `uwsim` sürümü: {__version__}",
         f"- kaynak etiketi: `{SOURCE_TAG}` (yarışma yazılımına asla girmez)",
@@ -536,6 +643,9 @@ def build_report(n_samples: int = 24) -> str:
         "## 6. Dalga alanı (M12) -- çift doğrulama",
         "",
         _wave_section(),
+        "## 6b. Kerteriz hatası taraması (Faz 1)",
+        "",
+        _heading_section(),
         "## 7. Varsayımlar (ölçüm olmayan her değer)",
         "",
         _assumption_section(),

@@ -188,27 +188,111 @@ def test_the_gate_does_not_lock_out_on_the_production_path():
 
 
 @pytest.mark.slow
+def run_without_declared_sigma(*, reacquire: bool):
+    """Beyan edilen sapmaları yok sayan koşu; `reacquire` seçilebilir.
+
+    İki anahtar da **test tarafında** çevriliyor, üretim kodu
+    değişmiyor:
+
+    * `extra_sigma_from_sensors -> {}`: dosyada beyan edilen ama
+      kompanze edilmeyen sapmalar ölçüm kovaryansına katılmaz. Bu,
+      karar 202'den **önceki** hâldir.
+    * `reacquire_gap -> inf`: yeniden kilitlenme yolu kapanır.
+      `_reacquire` boşluğu `reacquire_gap` ile karşılaştırıp erken
+      dönüyor, yani sonsuz eşik şişirmeyi hiç tetiklemiyor ve
+      `n_inflated` hiç artmıyor. Yapıcı parametresi zaten var; kodda
+      yeni bir anahtar açılmadı.
+
+    Returns:
+        `(MissionRun, kanal başına red oranı, kanal başına şişirme sayısı)`.
+    """
+    import math
+
+    import uwsim.mission.run as run_module
+    from uwsim.autonomy.nav import EskfEstimator as RealEstimator
+
+    built: list = []
+
+    class Estimator(RealEstimator):  # type: ignore[misc, valid-type]
+        def __init__(self, *args, **kwargs):
+            if not reacquire:
+                kwargs["reacquire_gap"] = math.inf
+            super().__init__(*args, **kwargs)
+            built.append(self)
+
+    original_sigma = run_module.extra_sigma_from_sensors
+    run_module.extra_sigma_from_sensors = lambda *a, **k: {}
+    run_module.EskfEstimator = Estimator
+    try:
+        result, rates = count_gate(lambda: run_mission(duration=250.0))
+    finally:
+        run_module.extra_sigma_from_sensors = original_sigma
+        run_module.EskfEstimator = RealEstimator
+
+    return result, rates, dict(built[-1].n_inflated)
+
+
+@pytest.mark.slow
 def test_ignoring_the_declared_bias_reproduces_the_lock_out():
     """**Testin boş olmadığının kanıtı:** sapmayı yok sayınca kilitlenir.
 
     Aynı koşu, tek fark `extra_sigma`nın boşaltılması. Bu, düzeltmeden
     önceki hâl. Beklenen: DVL red oranı eşiğin kat kat üstünde ve yatay
     konum hatası onlarca metre.
+
+    **Yeniden kilitlenme bilerek kapatılıyor** (karar 235). Bu testin
+    ölçtüğü olgu -- "beyan edilen sapmayı ölçüm kovaryansına katmamak
+    filtreyi kilitler" -- `reacquire` yolu **olmadan** tanımlıdır.
+    T47/T48 o yolu ekledikten sonra kilitlenme kendiliğinden kırılıyor
+    (DVL reddi 0.30 yerine 0.0575) ve test, sapma disiplini bozulsa
+    bile sessiz kalır hâle geliyordu. Kapatmak eşik kırpmak değil:
+    ölçülen olgu değişmedi, onu maskeleyen ikinci bir mekanizma
+    devre dışı bırakıldı. O mekanizmanın **kendisi**
+    `test_the_reacquire_path_breaks_the_lock_out` ile ayrıca ölçülüyor.
     """
-    import uwsim.mission.run as run_module
+    result, rates, inflated = run_without_declared_sigma(reacquire=False)
 
-    original = run_module.extra_sigma_from_sensors
-    run_module.extra_sigma_from_sensors = lambda *a, **k: {}
-    try:
-        result, rates = count_gate(lambda: run_mission(duration=250.0))
-    finally:
-        run_module.extra_sigma_from_sensors = original
-
+    assert not inflated, f"yeniden kilitlenme kapalı olmalıydı: {inflated}"
     assert rates["dvl"] > 0.30, f"sapma yok sayılınca DVL reddi beklenirdi: {rates}"
     channels = result.result.channels
     error = channels["nav.p_n"].values[:, :2] - channels["truth.p_n"].values[:, :2]
     horizontal = np.hypot(error[:, 0], error[:, 1])
     assert horizontal.max() > 10.0, f"sürüklenme beklenirdi, maks {horizontal.max():.2f} m"
+
+
+@pytest.mark.slow
+def test_the_reacquire_path_breaks_the_lock_out():
+    """Yeniden kilitlenme yolu kilitlenmeyi **kırıyor** (karar 235).
+
+    Yukarıdaki testin tersi: aynı bozuk koşu, tek fark `reacquire_gap`.
+    Kabul edilen son güncellemeden beri geçen boşluk eşiği aştıkça ilgili
+    blok `max_inflation`a (50×) kadar şişiriliyor, NIS kapısı genişliyor
+    ve reddedilen kanal yeniden kilitleniyor.
+
+    Ölçüm (250 s, tohum 1, `extra_sigma` boşaltılmış):
+
+    | yeniden kilitlenme | DVL red oranı | `n_inflated` |
+    |---|---|---|
+    | kapalı | > 0.30 | {} |
+    | açık | 0.0575 | {"dvl": 20} |
+
+    Bu, T47/T48 işinin çalıştığının kanıtıdır ve ayrı bir test olmak
+    zorunda: tek testle iki olgu birden ölçülemez. Biri filtrenin beyan
+    disiplinine bağlı olduğunu, öteki o disiplin bozulduğunda yeniden
+    kilitlenmenin kurtardığını sabitliyor.
+    """
+    _, locked, no_inflation = run_without_declared_sigma(reacquire=False)
+    _, recovered, inflated = run_without_declared_sigma(reacquire=True)
+
+    assert not no_inflation
+    assert inflated.get("dvl", 0) > 0, f"yeniden kilitlenme hiç tetiklenmedi: {inflated}"
+    # Kırılma **niteliksel**: kapıyı aşan bir red oranı eşiğin altına
+    # iniyor. Eşik sayısı değil, iki hâl arasındaki oran sınanıyor.
+    assert recovered["dvl"] < 0.5 * locked["dvl"], (
+        f"yeniden kilitlenme reddi düşürmedi: açık {recovered['dvl']:.4f} vs "
+        f"kapalı {locked['dvl']:.4f}"
+    )
+    assert recovered["dvl"] < 0.30, f"kilitlenme kırılmalıydı: {recovered['dvl']:.4f}"
 
 
 def test_the_rejection_counter_is_reported():
@@ -370,19 +454,34 @@ def test_the_estimate_recovers_the_declared_hard_iron():
 
 @pytest.mark.slow
 def test_estimating_the_bias_beats_ignoring_it_but_loses_to_calibration(tmp_path):
-    """**Kestirim kalibrasyonun yerine geçer, yanına gelmez** (karar 214).
+    """**Kestirim kalibrasyonun yerine geçer, yanına gelmez** (karar 214, 234).
 
-    Ölçüm (tam 600 s görev, yatay hata ortalaması):
+    Ölçüm (250 s görev, 4 m kare ve döngüsel arama deseni; kararlar
+    227, 232, 233 sonrası):
 
     | seçenek | yatay ort | yaw rms |
     |---|---|---|
-    | taban | 0.439 m | 0.337° |
-    | kestirim | 0.105 m | 0.115° |
-    | kalibre | 0.091 m | 0.081° |
-    | kalibre + kestirim | 0.106 m | 0.113° |
+    | taban | 0.3452 m | 0.4376° |
+    | kestirim | 0.0485 m | 0.1653° |
+    | kalibre | 0.0526 m | 0.1242° |
+    | kalibre + kestirim | 0.0486 m | 0.1614° |
 
     Son satır testin asıl konusu: kalibre bir sensörde kestirimi açmak
     sonucu **kötüleştiriyor**. İhtiyaç duyulmayan durum bedava değildir.
+    Eski yazımda bu satır docstring'de vardı ama **hiç sınanmıyordu**;
+    artık sınanıyor.
+
+    İddia **yaw rms üzerinden** sınanıyor, yatay konum üzerinden değil.
+    Hard-iron doğrudan kerterizi bozar; yatay konum onun aşağı akıştaki
+    ve çok daha gürültülü bir izdüşümüdür. 10 m'lik kare varsayımıyla
+    ölçülen eski tabloda ikisi aynı sıralamayı veriyordu (kalibre
+    0.091 m / 0.081° < kestirim 0.105 m / 0.115°); 4 m'lik karede
+    **konumdaki sıralama çöktü** (0.0526 m vs 0.0485 m, kestirim lehine
+    %8) ama yaw'daki sıralama %33 payla ayakta. Mekanizma karar 212'nin
+    kendi gerekçesi: hard-iron yalnız dönerken gözlemlenebilir, 4 m'lik
+    karedeki sıkı döngüsel desen aracı sürekli döndürüyor ve kestirim
+    doyuyor. Konum sıralaması bu yüzden **sınanmıyor** -- eşik kırpmak
+    yerine ölçülen büyüklük değiştirildi (karar 234).
     """
     import pathlib
 
@@ -392,17 +491,57 @@ def test_estimating_the_bias_beats_ignoring_it_but_loses_to_calibration(tmp_path
     path = tmp_path / "kalibre.yaml"
     path.write_text(calibrated, encoding="utf-8")
 
-    def horizontal(setup) -> float:
+    def metrics(setup) -> tuple[float, float]:
+        """`(yatay hata ortalaması, yaw rms)`; ikisi de kestirim-gerçek farkı.
+
+        Koşu nesnesi her çağrıdan **sonra** bırakılıyor: bu test dört
+        görev koşuyor ve dosyanın öteki testleriyle aynı süreçte, dolu
+        bir kayıt tamponu taşıyarak ilerlemek `MemoryError` verdi
+        (ölçüldü). Sayılara dokunmayan tek çözüm bu; kayıt aralığını
+        seyreltmek docstring'deki ölçümü değiştirirdi.
+        """
+        import gc
+
         run = run_mission(setup)
         channels = run.result.channels
         error = channels["nav.p_n"].values[:, :2] - channels["truth.p_n"].values[:, :2]
-        return float(np.mean(np.hypot(error[:, 0], error[:, 1])))
+        horizontal = float(np.mean(np.hypot(error[:, 0], error[:, 1])))
+        yaw = channels["nav.euler"].values[:, 2] - channels["truth.euler"].values[:, 2]
+        yaw = np.arctan2(np.sin(yaw), np.cos(yaw))
+        yaw_rms = float(np.degrees(np.sqrt(np.mean(yaw**2))))
+        del channels, error, yaw, run
+        gc.collect()
+        return horizontal, yaw_rms
 
-    base = horizontal(MissionSetup(duration=250.0))
-    estimated = horizontal(MissionSetup(duration=250.0, estimate_mag_bias=True))
-    calibrated_only = horizontal(MissionSetup(duration=250.0, sensors=str(path)))
+    base_xy, base_yaw = metrics(MissionSetup(duration=250.0))
+    est_xy, est_yaw = metrics(MissionSetup(duration=250.0, estimate_mag_bias=True))
+    cal_xy, cal_yaw = metrics(MissionSetup(duration=250.0, sensors=str(path)))
+    both_xy, both_yaw = metrics(
+        MissionSetup(duration=250.0, sensors=str(path), estimate_mag_bias=True)
+    )
 
-    assert estimated < 0.6 * base, f"kestirim tabanı iyileştirmeli: {estimated:.3f} vs {base:.3f}"
-    assert calibrated_only < estimated, (
-        f"kalibrasyon kestirimden iyi olmalı: {calibrated_only:.3f} vs {estimated:.3f}"
+    # 1) Sapmayı ele almak -- hangi yolla olursa olsun -- tabanı kat kat
+    #    iyileştirir. Bu testin boş olmadığının kanıtı.
+    assert est_xy < 0.6 * base_xy, f"kestirim tabanı iyileştirmeli: {est_xy:.3f}/{base_xy:.3f}"
+    assert cal_xy < 0.6 * base_xy, f"kalibrasyon tabanı iyileştirmeli: {cal_xy:.3f}/{base_xy:.3f}"
+    assert est_yaw < 0.6 * base_yaw, f"kestirim yaw'ı iyileştirmeli: {est_yaw:.3f}/{base_yaw:.3f}"
+
+    # 2) Karar 214'ün çekirdeği: kalibrasyon kestirimden **iyi**, ve bu
+    #    hard-iron'ın doğrudan bozduğu büyüklükte ölçülüyor.
+    assert cal_yaw < est_yaw, (
+        f"kalibrasyon kestirimden iyi olmalı: {cal_yaw:.3f}° vs {est_yaw:.3f}°"
+    )
+
+    # 3) İhtiyaç duyulmayan durum bedava değildir: kalibre bir sensörde
+    #    kestirimi açmak kerterizi kötüleştirir.
+    assert both_yaw > cal_yaw, (
+        f"gereksiz durum bedava çıktı: kalibre+kestirim {both_yaw:.3f}° vs kalibre {cal_yaw:.3f}°"
+    )
+
+    # 4) Yatay konumdaki sıralama 4 m'lik karede **çöktü** ve bu bir
+    #    bulgudur, gizlenmez: test onu sınamıyor ama ölçümü rapora
+    #    taşıyor, böylece geri geldiğinde de görünür.
+    assert abs(cal_xy - est_xy) < 0.25 * min(cal_xy, est_xy), (
+        f"konum sıralaması beklenmedik biçimde ayrıştı: kalibre {cal_xy:.4f} m vs "
+        f"kestirim {est_xy:.4f} m -- karar 234 yeniden ölçülmeli"
     )

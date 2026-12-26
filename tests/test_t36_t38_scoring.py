@@ -47,11 +47,17 @@ def card(earned_keys=(), t_finish=None, aborted=False) -> ScoreCard:
 
 
 def test_t36_the_score_items_sum_to_one_hundred():
-    """20+20+15+15+30 = 100 görev puanı; bonuslarla maç başına 220."""
+    """20+20+15+15+30 = 100 GP; 220 = 100 GP + 100 azami SP + 20 BP.
+
+    İlk yazım 220'yi 100 GP + 120 bonus diye bölüyordu ve bonusları
+    uyduruyordu. Şartname (Madde 7.3.2, sayfa 34) azami bonusu
+    **20** veriyor; kalan 100, SP'nin kuramsal üst sınırıdır.
+    """
     assert TOTAL_GP == pytest.approx(100.0)
-    assert TOTAL_GP + TOTAL_BONUS == pytest.approx(220.0)
+    assert TOTAL_BONUS == pytest.approx(20.0)
+    assert TOTAL_GP + match_points(TOTAL_GP, MISSION_SECONDS) + TOTAL_BONUS == pytest.approx(220.0)
     assert sorted(item.points for item in SCORE_ITEMS) == [15.0, 15.0, 20.0, 20.0, 30.0]
-    assert len(BONUS_ITEMS) >= 1
+    assert sorted(item.points for item in BONUS_ITEMS) == [5.0, 5.0, 10.0]
 
 
 @pytest.mark.parametrize(
@@ -94,12 +100,12 @@ def test_t36_scorecard_computes_gp_and_sp():
     assert full.completed
     assert full.missing() == ()
 
-    partial = card(("kare1_yuzey", "kare1_tespit"), t_finish=None)
+    partial = card(("kare1_yuzey", "tespit_gosterim"), t_finish=None)
     assert partial.gp == pytest.approx(35.0)
     assert partial.remaining == 0.0, "görev bitmediyse kalan süre sıfır"
     assert partial.sp == 0.0
     assert not partial.completed
-    assert set(partial.missing()) == {"kare2_yuzey", "kare2_tespit", "varis"}
+    assert set(partial.missing()) == {"kare2_yuzey", "tespit_dogru_kare", "varis"}
 
 
 def test_t36_an_aborted_run_is_not_completed_even_with_arrival():
@@ -107,22 +113,26 @@ def test_t36_an_aborted_run_is_not_completed_even_with_arrival():
     aborted = card(ALL_KEYS, t_finish=400.0, aborted=True)
     assert aborted.gp == pytest.approx(100.0)
     assert not aborted.completed
+    assert aborted.sp == 0.0, "iptal edilen koşu süre puanı almaz"
 
 
-def test_t36_the_score_breakdown_declares_what_is_inferred():
-    """Puan **dağılımı** bir çıkarımdır, alıntı değil; `TBD` ile işaretli.
+def test_t36_every_score_item_cites_the_specification():
+    """Puan kalemleri artık **çıkarım değil alıntı**.
 
-    Şartname toplamı (100 GP, 220 maç) veriyor; hangi kalemin hangi
-    puanı aldığı HANDOVER §1'deki görev tarifinden çıkarıldı. Bunu
-    işaretlemezsek çıkarım ölçüm gibi rapora girer.
+    Eski sürüm dağılımı HANDOVER §1'den çıkarıyor ve her kalemi
+    `TBD — şartname` ile işaretliyordu. Şartname okundu (Tablo 3,
+    Tablo 4, Madde 7.3.2; `docs/SARTNAME_BULGULAR.md`), dolayısıyla
+    `TBD` işaretli kalem kalmadı. Test bunun **geriye dönmemesini**
+    sınıyor: bir kalem yeniden tahmine dönerse burası yakalar.
     """
-    unknown = unknown_scoring_values()
-    assert set(unknown) == {item.key for item in (*SCORE_ITEMS, *BONUS_ITEMS)}
+    assert unknown_scoring_values() == ()
     rows = score_table()
     assert len(rows) == len(SCORE_ITEMS) + len(BONUS_ITEMS)
     assert sum(row["points"] for row in rows if row["kind"] == "gp") == pytest.approx(100.0)
+    assert sum(row["points"] for row in rows if row["kind"] == "bonus") == pytest.approx(20.0)
     for row in rows:
-        assert "TBD" in row["source"]
+        assert "TBD" not in row["source"], row
+        assert "Madde" in row["source"], row
 
 
 # --- T37: kampanya yinelenebilir -----------------------------------------
@@ -146,7 +156,7 @@ def deterministic_runner(trial: MissionTrial) -> ScoreCard:
     t_finish = 360.0 + 6.0 * (mass - 23.0) + 0.05 * (rho - 1025.0) + rng.normal(0.0, 5.0)
     earned = {key: True for key in ALL_KEYS}
     if mass > 24.5:
-        earned["kare2_tespit"] = False  # eşik: ağır araç karede yavaş kalıyor
+        earned["tespit_dogru_kare"] = False  # eşik: ağır araç karede yavaş kalıyor
     if t_finish > MISSION_SECONDS:
         earned["varis"] = False
         return ScoreCard(earned=earned, t_finish=None)
@@ -192,7 +202,7 @@ def test_t37_the_distribution_reports_what_was_missed():
     assert set(rates) == set(ALL_KEYS)
     assert rates["kare1_yuzey"] == pytest.approx(1.0)
     # Ağırlık eşiği Kare 2 tespitini düşürüyor: oran 0 ile 1 arasında.
-    assert 0.0 < rates["kare2_tespit"] < 1.0, f"eşik hiç tetiklenmedi: {rates}"
+    assert 0.0 < rates["tespit_dogru_kare"] < 1.0, f"eşik hiç tetiklenmedi: {rates}"
     assert 0.0 <= report.distribution.completion_probability() <= 1.0
     assert 0.0 <= report.distribution.probability_sp_at_least(40.0) <= 1.0
     percentiles = report.distribution.percentiles()
@@ -245,7 +255,14 @@ def test_t37_the_real_runner_plugs_in(tmp_path):
             altimeter=True,
         )
         guidance = MissionGuidance(
-            field_geometry, MissionProfile(), detection=DetectionModel(), seed=trial.seed
+            field_geometry,
+            MissionProfile(),
+            detection=DetectionModel(),
+            seed=trial.seed,
+            # Kura açıkça veriliyor: 150 saniyede yalnızca Kare 1'e
+            # varılıyor, obje Kare 2'ye düşseydi test kuranın tohumuna
+            # bağlı olurdu.
+            object_square="kare1",
         )
         result, _ = closed_loop(
             env,
@@ -265,7 +282,7 @@ def test_t37_the_real_runner_plugs_in(tmp_path):
     assert report.distribution.n == 1
     sample = report.distribution.samples[0]
     # 150 saniyede Kare 1'e varılıp tespit yapılır, varışa dönülmez.
-    assert dict(sample.earned)["kare1_tespit"], "Kare 1 tespiti yapılmadı"
+    assert dict(sample.earned)["tespit_gosterim"], "tespit yapılmadı"
     # Varış puanı **dönüşe** verilir: sahanın varış noktası kalkış
     # noktasıyla aynı (0, 0) olduğu için araç t = 0'da zaten orada ve
     # yüzeyde. İlk yazımda bu koşu varış puanını alıyordu; puanlayıcı

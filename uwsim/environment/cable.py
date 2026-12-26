@@ -40,11 +40,33 @@ class CableParams:
 
     Args:
         length: Toplam kablo boyu (m). Şartname: ≥ 50 m.
-        diameter: Dış çap (m) -- sürükleme alanı için.
+        diameter: Dış çap (m) -- sürükleme alanı için. Varsayılan
+            **0.0076**: Blue Robotics Fathom ROV Tether'in ölçülen
+            çapı (Khanmeh ve ark., *Sci Data* 2025;13:35). Eski 0.008
+            yuvarlanmış bir tahmindi.
         mass_per_length: Havadaki birim boy kütlesi (kg/m).
-        cd_normal: Eksene **dik** akışta sürükleme katsayısı. Silindir
-            için ~1.2; teğetsel sürükleme bunun yaklaşık %2'si kadardır
-            ve ihmal edildi (aşağıdaki sınır notu).
+        cd_normal: Eksene **dik** akışta sürükleme katsayısı. Düz
+            silindir için 1.2; **titreşim (strumming) altında 3.5'e
+            kadar çıkar** (MIT OCW 2.154, Ders 14). Tek bir 1.2 değeri
+            en iyi hâli varsayar: kablo akışa enine yatarsa kuvvet
+            0,5 m/s'de 3,2 N'dan 61,5 N'a, strumming'le 179 N'a çıkıyor
+            (`docs/ARASTIRMA_FAZ1.md` §8.6). Taramayı koşan taraf
+            bu alanı 1.2-3.5 arasında süpürmelidir.
+        bending_stiffness: Eğilme rijitliği EI (N·m²). Fathom için
+            **0.54** (ölçülmüş, aynı kaynak). Zincir çözücüsü ipi
+            moment taşımaz kabul eder, yani bu değeri **kullanmaz**;
+            burada durmasının gerekçesi kablo şeklinin ondan
+            bağımsız kestirilemeyeceğidir (araştırma eksik #16) ve
+            değeri olmayan bir alan yazmamaktır.
+            shortcut: zincir çözücüsü eğilmeyi ihmal ediyor (ip
+            modeli); kısa ve gergin bölümde eğilme baskın olursa
+            (L < ~20·√(EI/w)) çözücü elemanlara moment taşıtacak
+            biçimde yükseltilmeli.
+        axial_stiffness: Eksenel rijitlik EA (N). Fathom için
+            **4.3e4** (aynı kaynak). Çözücü boyu sabit kabul eder
+            (uzamaz); 7 N mertebesindeki gerilimde uzama 7/4.3e4 ≈
+            %0,016, yani ihmal doğrudur ve sayı o ihmali
+            **ölçülebilir** kılar.
         rho: Su yoğunluğu (kg/m³) -- kaldırma ve sürükleme için.
         g: Yerçekimi (m/s²).
 
@@ -54,9 +76,11 @@ class CableParams:
     """
 
     length: float = 50.0
-    diameter: float = 0.008
+    diameter: float = 0.0076
     mass_per_length: float = 0.09
     cd_normal: float = 1.2
+    bending_stiffness: float = 0.54
+    axial_stiffness: float = 4.3e4
     rho: float = 1025.0
     g: float = 9.81
 
@@ -94,6 +118,14 @@ class CableShape:
 
     nodes: np.ndarray  # (n+1, 3) NED
     tension_top: np.ndarray  # (3,) aracın üzerine etkiyen gerilim (N)
+    #: (3,) `anchor` ucundaki (yüzey ucu / şamandıra) gerilim vektörü,
+    #: kablonun o uca **uyguladığı** kuvvet. Şamandıra sınır koşulu
+    #: bununla kurulur: yüzeyde yüzen bir şamandıra için bu kuvvet,
+    #: şamandıraya etkiyen akıntı ve rüzgâr sürüklemesini dengelemek
+    #: zorundadır (`uwsim.sensors.buoy.buoy_offset`). Eski model yüzey
+    #: ucunu sabit kabul ediyordu, yani şamandıranın serbest olduğunu
+    #: hiç görmüyordu (araştırma eksik #12).
+    tension_base: np.ndarray
     residual: float
     iterations: int
     converged: bool
@@ -232,6 +264,10 @@ def solve_static(
     final = float(np.linalg.norm(nodes[-1] - attach))
     return CableShape(
         nodes=nodes,
+        # Taban gerilimi `t0`, anchor düğümünden attach'e doğru bakar;
+        # kablonun anchor'a uyguladığı kuvvet tam olarak budur (araç
+        # ucunda işaret ters, bkz. `tension_top`).
+        tension_base=t0.copy(),
         # Aracın üzerine etkiyen kuvvet, kablonun araçtan **çektiği**
         # gerilimdir: uç gerilimi işaretiyle.
         tension_top=-tension_end,

@@ -52,6 +52,20 @@ N_ERROR = 15
 #: Hard-iron kestirimi açıkken hata durumu boyu.
 N_ERROR_MAG = 18
 
+
+def idx_current(config) -> slice:
+    """Yatay akıntı durumunun dilimi; akıntı kestirilmiyorsa boş dilim.
+
+    Akıntı **en sona** eklenir ki `IDX_BM`nin sabit indisleri kaymasın:
+    bir durum eklemek yüzünden kayıt sütunlarının yeri değişirse eski
+    bütün ölçümler sessizce başka bir şeyi gösterir.
+    """
+    if not getattr(config, "estimate_current", False):
+        return slice(0, 0)
+    n = config.n_error
+    return slice(n - 2, n)
+
+
 ERROR_NAMES = (
     "dp_x",
     "dp_y",
@@ -147,6 +161,28 @@ class EskfConfig:
             birimde** (nT). Karar 128'in birim tuzağı burada da geçerli.
         mag_bias_density: Hard-iron rastgele yürüyüşü (birim/√s).
             Sıcaklıkla ve itici akımıyla yavaş değişir.
+        estimate_current: **Yatay akıntıyı duruma ekler** (+2 durum, en
+            sonda). Gerekçesi modele dayalı ölü hesabın temel sorunu:
+            `velocity_from_thrust` **suya göre** hız verir, yere göre
+            değil, ve aradaki fark akıntıdır. Akıntı durum değilse model
+            ölçümü sistematik olarak yanlıştır (0,3 m/s akıntı 10
+            dakikada 180 m). DFKI FlatFish (arXiv:1805.08011) tam bunu
+            yapıyor: iki yatay akıntı durumu, birinci mertebeden
+            Gauss-Markov.
+
+            **Gözlenebilirlik uyarısı.** Yalnız suya göre hız
+            ölçülürken akıntı **gözlenemez**: akıntı hızı ile SINS hız
+            hatası eşleşiktir. Çözülebilmesi için yere göre ikinci bir
+            kaynak gerekir -- bizde optik akış (`akis.ground`) ya da
+            şamandıra konumu. DFKI'nin kendi cümlesi: ADCP yokken akıntı
+            model hızı ile DVL hızı **farkından** kestiriliyor.
+        current_tau: Akıntının Gauss-Markov zaman sabiti (s). DFKI
+            akıntı için ~1 saat (3600 s), sapma için ~yarım saat
+            veriyor; NPS SANS III de "saatler mertebesinde" diyor.
+        current_sigma: Akıntının kararlı hâl σ'sı (m/s). Süreç gürültüsü
+            bundan ve `current_tau`dan türetilir: `2σ²/τ` yoğunluğu,
+            yani durum rastgele yürüyüşe kaçmaz, sınırlı kalır.
+        p0_current: Akıntının başlangıç belirsizliği (m/s).
     """
 
     gyro_density: float = 2.0e-4
@@ -162,11 +198,16 @@ class EskfConfig:
     estimate_mag_bias: bool = False
     p0_mag_bias: float = 500.0
     mag_bias_density: float = 1.0
+    estimate_current: bool = False
+    current_tau: float = 3600.0
+    current_sigma: float = 0.25
+    p0_current: float = 0.3
 
     @property
     def n_error(self) -> int:
-        """Hata durumu boyu: 15, hard-iron kestirimi açıkken 18."""
-        return N_ERROR_MAG if self.estimate_mag_bias else N_ERROR
+        """Hata durumu boyu: 15; hard-iron +3, yatay akıntı +2."""
+        n = N_ERROR_MAG if self.estimate_mag_bias else N_ERROR
+        return n + 2 if self.estimate_current else n
 
     def initial_covariance(self) -> np.ndarray:
         d = np.concatenate(
@@ -180,6 +221,8 @@ class EskfConfig:
         )
         if self.estimate_mag_bias:
             d = np.concatenate([d, np.full(3, self.p0_mag_bias**2)])
+        if self.estimate_current:
+            d = np.concatenate([d, np.full(2, self.p0_current**2)])
         return np.diag(d)
 
     def process_noise(self, dt: float) -> np.ndarray:
@@ -201,6 +244,14 @@ class EskfConfig:
         )
         if self.estimate_mag_bias:
             d = np.concatenate([d, np.full(3, self.mag_bias_density**2 * dt)])
+        if self.estimate_current:
+            # Gauss-Markov süreç gürültüsü: kararlı hâl σ'sı korunur.
+            # `σ²·dt` yazmak rastgele yürüyüş olurdu ve akıntı sınırsız
+            # büyürdü; `2σ²dt/τ` sönüm terimiyle birlikte varyansı
+            # `σ²`de tutar (`velocity_aid`in bias ayrıklaştırmasıyla
+            # aynı aile).
+            q_c = 2.0 * self.current_sigma**2 * dt / self.current_tau
+            d = np.concatenate([d, np.full(2, q_c)])
         return np.diag(d)
 
 
@@ -216,6 +267,9 @@ class NominalState:
     #: Manyetometre hard-iron sapması (alanla aynı birimde). Yalnızca
     #: `estimate_mag_bias` açıkken güncellenir.
     b_m: np.ndarray = field(default_factory=lambda: np.zeros(3))
+    #: Yatay akıntı (NED x-y, m/s). Yalnızca `estimate_current` açıkken
+    #: güncellenir. Dikey akıntı kestirilmiyor (DFKI de kestirmiyor).
+    c_n: np.ndarray = field(default_factory=lambda: np.zeros(2))
 
     def copy(self) -> NominalState:
         return NominalState(
@@ -225,6 +279,7 @@ class NominalState:
             self.b_g.copy(),
             self.b_a.copy(),
             self.b_m.copy(),
+            self.c_n.copy(),
         )
 
     @property
@@ -330,6 +385,14 @@ class Eskf:
         f[IDX_THETA, IDX_BG] = -np.eye(3) * dt
         f[IDX_V, IDX_THETA] = -rot @ skew(a_b) * dt
         f[IDX_V, IDX_BA] = -rot * dt
+        idx_c = idx_current(self.config)
+        if idx_c.stop > idx_c.start:
+            # Akıntı birinci mertebeden sönümlü: `c ← exp(−dt/τ)·c`.
+            # Nominal de sönmek zorunda, yoksa kovaryans sönerken
+            # kestirim sabit kalır ve ikisi ayrışır.
+            decay = float(np.exp(-dt / self.config.current_tau))
+            self.nominal.c_n = decay * self.nominal.c_n
+            f[idx_c, idx_c] = np.eye(2) * decay
 
         self.p = f @ self.p @ f.T + self.config.process_noise(dt)
         self.p = 0.5 * (self.p + self.p.T)
@@ -368,6 +431,34 @@ class Eskf:
         self.n_update += 1
         return report
 
+    def inflate(self, index, sigma: float) -> None:
+        """Bir durum bloğunun kovaryansını büyütür: `P[i,i] += σ²`.
+
+        **Neden gerekli.** Filtre bir ölçümden uzun süre yoksun kalınca
+        gerçek hata, sürecin gürültü modelinin öngördüğünden hızlı
+        büyür: modellenmemiş dinamik, eğim kuplajı ve ölçek hatası
+        `process_noise`'ta yoktur. Sonuç, ölçüm geri geldiğinde artığın
+        beyan edilen `S`'e göre devasa görünmesi ve NIS kapısının
+        **tam da sürüklenmeyi düzeltecek ölçümü** atmasıdır. Ölçüldü:
+        kamera kilidi kesilip döndüğünde hız kanalının %49'u, GNSS'in
+        %83'ü reddediliyordu; kapıyı tamamen kapatmak hatayı 7087 m'den
+        721 m'ye düşürüyordu.
+
+        Kapıyı kapatmak **çözüm değil** -- o zaman gerçek aykırı değerler
+        de girer. Doğru olan filtreye "o boşlukta ne kadar kötüleştiğini
+        bilmiyordun" demektir: belirsizliği boşluk kadar büyüt, kapı da
+        kendiliğinden geçsin. Bu bir iyileştirme değil, beyanın
+        düzeltilmesidir (karar 202'nin aynı ailesi).
+        """
+        if sigma <= 0.0:
+            return
+        if isinstance(index, slice):
+            idx = np.arange(*index.indices(self.p.shape[0]))
+        else:
+            idx = np.atleast_1d(np.asarray(index, dtype=int)).reshape(-1)
+        self.p[idx, idx] += float(sigma) ** 2
+        self.p = 0.5 * (self.p + self.p.T)
+
     def _inject(self, delta: np.ndarray) -> None:
         """Hata durumunu nominale enjekte eder ve sıfırlar.
 
@@ -381,6 +472,9 @@ class Eskf:
         self.nominal.b_a = self.nominal.b_a + delta[IDX_BA]
         if self.config.estimate_mag_bias:
             self.nominal.b_m = self.nominal.b_m + delta[IDX_BM]
+        idx_c = idx_current(self.config)
+        if idx_c.stop > idx_c.start:
+            self.nominal.c_n = self.nominal.c_n + delta[idx_c]
         self.nominal.q = quat_normalize(
             quat_multiply(self.nominal.q, quat_from_rotvec(delta[IDX_THETA]))
         )
@@ -393,7 +487,7 @@ class Eskf:
         h[0, 2] = 1.0
         return self._update("depth", [float(depth) - self.nominal.p_n[2]], h, [[sigma**2]], gate)
 
-    def update_dvl(self, v_b, sigma, gate: float | None = 30.0):
+    def update_dvl(self, v_b, sigma, gate: float | None = 30.0, name: str = "dvl"):
         """DVL yer referanslı hız: `v_b = Rᵀ·v_n`.
 
         Jacobian. Yerel yönelim hatasıyla `R = R̂·Exp(δθ)` olduğundan
@@ -403,6 +497,11 @@ class Eskf:
         yani `H_δθ = [R̂ᵀ v_n]×` ve `H_δv = R̂ᵀ`. Yönelim terimini atlamak
         DVL'nin yönelimi düzeltme kabiliyetini yok eder -- hareket hâlinde
         DVL, kerteriz hatasını **görür**.
+
+        `name` red sayacını ayırmak içindir: aynı Jacobian'ı kullanan
+        farklı kaynaklar (gerçek DVL, görsel yardım, model tabanlı
+        sözde-ölçüm) tek sayaçta toplanırsa hangisinin reddedildiği
+        görünmez -- karar 201'in aynı gerekçesi.
         """
         rot = self.nominal.rotation
         predicted = rot.T @ self.nominal.v_n
@@ -411,7 +510,43 @@ class Eskf:
         h[:, IDX_V] = rot.T
         sig = np.atleast_1d(np.asarray(sigma, dtype=float))
         r_cov = np.diag(np.full(3, sig[0] ** 2) if sig.size == 1 else sig**2)
-        return self._update("dvl", np.asarray(v_b, dtype=float) - predicted, h, r_cov, gate)
+        return self._update(name, np.asarray(v_b, dtype=float) - predicted, h, r_cov, gate)
+
+    def update_water_velocity(self, v_b_water, sigma, gate: float | None = 30.0, name="model"):
+        """**Suya göre** hız: `v_b_water = Rᵀ·(v_n − c_n)`.
+
+        `update_dvl`den tek farkı akıntı terimi, ama o fark mimaridir.
+        `velocity_from_thrust` aracın kendi modelinden hız üretir ve o
+        hız **suya göredir**; onu yere göre hızmış gibi filtreye vermek,
+        akıntıyı sessizce sıfır varsaymaktır. 0,3 m/s'lik bir akıntı
+        10 dakikada 180 m eder -- yani varsayımın bedeli varış
+        yarıçapının 45 katı.
+
+        Jacobian, `update_dvl`in aynısı artı akıntı sütunları:
+
+            H_δθ = [R̂ᵀ(v_n − c_n)]×,  H_δv = R̂ᵀ,  H_δc = −R̂ᵀ[:, 0:2]
+
+        Akıntı yalnız yatay kestirildiği için son blok `Rᵀ`nin ilk iki
+        **sütunu**dur, satırı değil: dikey akıntı durumda yok.
+
+        **Akıntı durumu kapalıysa bu, `update_dvl`e indirger** ve o
+        durumda model ölçümü akıntıyı yok sayar. Bu bilinçli: eski
+        koşuların davranışı değişmesin (karar 211'in aynı kalıbı).
+        """
+        rot = self.nominal.rotation
+        idx_c = idx_current(self.config)
+        v_rel = self.nominal.v_n.copy()
+        if idx_c.stop > idx_c.start:
+            v_rel[0:2] = v_rel[0:2] - self.nominal.c_n
+        predicted = rot.T @ v_rel
+        h = np.zeros((3, self.config.n_error))
+        h[:, IDX_THETA] = skew(predicted)
+        h[:, IDX_V] = rot.T
+        if idx_c.stop > idx_c.start:
+            h[:, idx_c] = -rot.T[:, 0:2]
+        sig = np.atleast_1d(np.asarray(sigma, dtype=float))
+        r_cov = np.diag(np.full(3, sig[0] ** 2) if sig.size == 1 else sig**2)
+        return self._update(name, np.asarray(v_b_water, dtype=float) - predicted, h, r_cov, gate)
 
     def update_magnetometer(self, field_b, field_n, sigma, gate: float | None = 20.0):
         """Manyetometre: `m_b = Rᵀ·m_n`. Yalnızca yönelimi düzeltir.
@@ -509,15 +644,21 @@ class Eskf:
         innovation = np.asarray(measured, dtype=float).reshape(3) - predicted
         return self._update("mag", innovation, h, r_cov, gate)
 
-    def update_gnss(self, p_xy, sigma, gate: float | None = 25.0):
-        """GNSS yatay konum. Dikey bileşen **yok** (karar 90)."""
+    def update_gnss(self, p_xy, sigma, gate: float | None = 25.0, name: str = "gnss"):
+        """Yatay konum güncellemesi. Dikey bileşen **yok** (karar 90).
+
+        `name` yalnızca raporlama içindir (hangi kanalın kaç güncellemesi
+        reddedildi): yüzey şamandırası da aynı büyüklüğü ölçer ve aynı
+        `H`yi kullanır, ama reddedilenleri GNSS'inkiyle aynı kovaya
+        yazmak iki bağımsız kaynağı tek kaynak gibi gösterirdi.
+        """
         h = np.zeros((2, self.config.n_error))
         h[0, 0] = 1.0
         h[1, 1] = 1.0
         sig = np.atleast_1d(np.asarray(sigma, dtype=float))
         r_cov = np.diag(np.full(2, sig[0] ** 2) if sig.size == 1 else sig[:2] ** 2)
         innovation = np.asarray(p_xy, dtype=float)[:2] - self.nominal.p_n[:2]
-        return self._update("gnss", innovation, h, r_cov, gate)
+        return self._update(name, innovation, h, r_cov, gate)
 
     def update_zero_velocity(self, sigma: float = 0.01, gate: float | None = None):
         """Sıfır hız güncellemesi (ZUPT): araç durduğu **bilindiğinde**.

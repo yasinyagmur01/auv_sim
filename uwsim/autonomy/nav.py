@@ -29,13 +29,52 @@ from __future__ import annotations
 import numpy as np
 
 from uwsim.autonomy.control import StateEstimate, tilt_from_euler
-from uwsim.autonomy.eskf import Eskf, EskfConfig, NominalState
+from uwsim.autonomy.eskf import IDX_V, Eskf, EskfConfig, NominalState
 from uwsim.core.bus import MeasurementBus
 from uwsim.core.frames import euler_from_quat
 from uwsim.sensors.magnetometer import field_ned
 
 #: `nav.n_rejected` kanalının sütun sırası. Sabit tutulmak zorunda.
-REJECT_CHANNELS = ("depth", "dvl", "mag", "gnss", "zupt")
+#: `model` sona eklendi: var olan sütun indeksleri kaymasın.
+REJECT_CHANNELS = ("depth", "dvl", "mag", "gnss", "zupt", "model", "buoy")
+
+
+def velocity_from_thrust(vehicle, f, max_speed: float = 3.0) -> np.ndarray:
+    """İtkiden **kararlı hâl** gövde hızı: `τ = d_lin·u + d_quad·u|u|`.
+
+    Hız kaynağı kesildiğinde elde kalan tek şey aracın kendi modelidir.
+    İtki biliniyorsa (dağıtıcı onu zaten hesapladı) ve sönüm katsayıları
+    ölçülmüşse, kararlı hâlde kuvvet dengesi hızı verir. Eksen başına
+
+        b·u² + a·u − τ = 0   →   u = (−a + √(a² + 4b|τ|)) / (2b) · sgn(τ)
+
+    **Bu bir ölçüm değil, bir varsayımdır ve üç yerden yanlıştır:**
+
+    1. **Suya göredir, yere göre değil.** Akıntı varsa doğrudan hataya
+       döner: 0.3 m/s akıntı 10 dakikada 180 m. Bu yüzden σ'sı akıntı
+       beklentisini kapsayacak kadar büyük verilmeli.
+    2. **Kararlı hâl varsayar.** İvmelenme ve yavaşlama anlarında
+       (ek kütle yüzünden saniyeler sürer) hız bundan düşüktür.
+    3. **İtki eğrisi ve sönüm katsayıları yer tutucu.** Ölçülene kadar
+       büyüklüğü güvenilmez (`docs/DONANIM_HAZIRLIK.md` A4, B3).
+
+    O yüzden birincil yardımın **yerine** değil, yalnızca o kilidini
+    kaybettiğinde devreye girer ve geniş bir σ ile girer.
+    """
+    tau = np.asarray(vehicle.b_thr, dtype=float) @ np.asarray(f, dtype=float)
+    a = np.asarray(vehicle.d_lin, dtype=float)[:3]
+    b = np.asarray(vehicle.d_quad, dtype=float)[:3]
+    out = np.zeros(3)
+    for i in range(3):
+        t = float(tau[i])
+        if b[i] > 0.0:
+            u = (-a[i] + np.sqrt(max(0.0, a[i] ** 2 + 4.0 * b[i] * abs(t)))) / (2.0 * b[i])
+        elif a[i] > 0.0:
+            u = abs(t) / a[i]
+        else:
+            u = 0.0
+        out[i] = float(np.sign(t) * min(u, max_speed))
+    return out
 
 
 class EskfEstimator:
@@ -49,6 +88,14 @@ class EskfEstimator:
         depth_channel, dvl_channel, mag_channel, gnss_channel: Düzeltme
             kanalları. None verilen kanal **kullanılmaz** -- T30'un
             "DVL açık / kapalı" karşılaştırması bununla kurulur.
+        buoy_channel: Yüzey şamandırasından gelen yatay konum
+            (`uwsim.sensors.buoy`). GNSS ile **aynı** ölçüm modeli
+            (yatay konum), ayrı kanal: ikisi bağımsız kaynaklar ve
+            reddedilen güncellemeler ayrı sayılmak zorunda. Asıl farkı
+            zamanlaması: GNSS yüzeyde seyrek gelir ve TTFF bedeli puana
+            yazılır, şamandıra su altında **sürekli** gelir ve
+            sürüklenmeyi biriktirmeden sıfırlar. DVL'siz mimarinin
+            Katman 1'i budur (`docs/ARASTIRMA_FAZ1.md` §8.8).
         field_n: Manyetik referans alan (NED, nT ya da normalize); None
             ise Türkiye kıyısı varsayılanı.
         extra_sigma: Kanal adı -> beyan edilmiş ama kompanze edilmeyen
@@ -67,12 +114,19 @@ class EskfEstimator:
         dvl_channel: str | None = "dvl.ground",
         mag_channel: str | None = "mag.field",
         gnss_channel: str | None = "gnss",
+        buoy_channel: str | None = None,
         altimeter_channel: str | None = "altimeter",
         field_n=None,
         dvl_position=None,
         extra_sigma=None,
         max_age: float = 0.5,
         tilt_correct_altitude: bool = True,
+        reacquire_gap: float = 1.0,
+        reacquire_accel: float = 0.05,
+        reacquire_rate: float = 0.2,
+        max_inflation: float = 50.0,
+        model_velocity=None,
+        model_velocity_sigma=0.15,
     ) -> None:
         self.config = config or EskfConfig()
         self.nominal0 = (nominal0 or NominalState()).copy()
@@ -82,6 +136,7 @@ class EskfEstimator:
         self.dvl_channel = dvl_channel
         self.mag_channel = mag_channel
         self.gnss_channel = gnss_channel
+        self.buoy_channel = buoy_channel
         self.altimeter_channel = altimeter_channel
         self.field_n = np.asarray(field_ned() if field_n is None else field_n, dtype=float)
         self.dvl_position = None if dvl_position is None else np.asarray(dvl_position, float)
@@ -96,6 +151,18 @@ class EskfEstimator:
         self._consumed: dict[str, float] = {}
         self.imu_skipped = 0
         self.imu_used = 0
+        # Yeniden-kilitlenme: kanal başına **kabul edilen** son
+        # güncellemenin zamanı. Boşluk büyükse ölçüm uygulanmadan
+        # önce ilgili blok şişirilir (bkz. `Eskf.inflate`).
+        self.reacquire_gap = float(reacquire_gap)
+        self.reacquire_accel = float(reacquire_accel)
+        self.reacquire_rate = float(reacquire_rate)
+        self.max_inflation = float(max_inflation)
+        self.model_velocity = model_velocity
+        self.model_velocity_sigma = float(model_velocity_sigma)
+        self._last_accepted: dict[str, float] = {}
+        self.n_inflated: dict[str, int] = {}
+        self.n_model_used = 0
 
     def reset(self) -> None:
         self.filter.reset(self.nominal0)
@@ -104,6 +171,9 @@ class EskfEstimator:
         self._consumed = {}
         self.imu_skipped = 0
         self.imu_used = 0
+        self._last_accepted = {}
+        self.n_inflated = {}
+        self.n_model_used = 0
 
     def _fresh(self, bus: MeasurementBus, name: str | None):
         """Daha önce tüketilmemiş, geçerli ve taze bir ölçüm döner.
@@ -123,6 +193,27 @@ class EskfEstimator:
             return None
         self._consumed[name] = m.t_sample
         return m
+
+    def _reacquire(self, t: float, channel: str, index, rate: float) -> None:
+        """Uzun bir boşluktan sonra ilgili bloğu boşluk kadar şişirir.
+
+        Boşluk, o kanalda **kabul edilen** son güncellemeden sayılır;
+        reddedilenler sayılmaz, çünkü reddedilen bir güncelleme filtreye
+        hiçbir bilgi vermemiştir ve kilitlenmeyi tam olarak o besler.
+        """
+        last = self._last_accepted.get(channel)
+        if last is None:
+            self._last_accepted[channel] = float(t)
+            return
+        gap = float(t) - last
+        if gap <= self.reacquire_gap:
+            return
+        self.filter.inflate(index, min(rate * gap, self.max_inflation))
+        self.n_inflated[channel] = self.n_inflated.get(channel, 0) + 1
+
+    def _note(self, t: float, channel: str, report) -> None:
+        if report is not None and getattr(report, "accepted", True):
+            self._last_accepted[channel] = float(t)
 
     def update(self, t: float, bus: MeasurementBus) -> StateEstimate:
         gyro = self._fresh(bus, f"{self.imu_channel}.gyro")
@@ -156,7 +247,36 @@ class EskfEstimator:
                 v_b = v_b - np.cross(omega, self.dvl_position)
             sigma = dvl.sigma if dvl.sigma is not None else np.full(3, 0.02)
             sigma = self._sigma("dvl", np.broadcast_to(np.atleast_1d(sigma), (3,)))
-            self.filter.update_dvl(v_b, np.maximum(sigma, 1e-6))
+            self._reacquire(t, "dvl", IDX_V, self.reacquire_accel)
+            self._note(t, "dvl", self.filter.update_dvl(v_b, np.maximum(sigma, 1e-6)))
+        # Aracın kendi modelinden sözde-ölçüm. İki ayrı yol var ve
+        # ayrımı akıntının durumda olup olmaması belirliyor:
+        #
+        # * **Akıntı durumda değilse** model yalnız birincil yardım
+        #   sustuğunda devreye girer (`elif` davranışı). Gerekçe: akıntı
+        #   yokmuş gibi davranan bir model ölçümü, ölçümle aynı anda
+        #   verilirse aynı büyüklüğün iki bağımlı kestirimini bağımsız
+        #   sanmak olur.
+        # * **Akıntı durumdaysa ikisi aynı anda verilir.** Artık farklı
+        #   büyüklükler ölçülüyor: yardım **yere** göre hızı, model
+        #   **suya** göre hızı. Akıntı tam olarak ikisinin farkıdır ve
+        #   DFKI (arXiv:1805.08011) de onu böyle kestiriyor: "ADCP
+        #   yokken akıntı, model tabanlı hız ile DVL hızı farkından".
+        #   Yalnız biri varken akıntı **gözlenemez**.
+        estimates_current = bool(getattr(self.filter.config, "estimate_current", False))
+        if self.model_velocity is not None and (dvl is None or estimates_current):
+            predicted = self.model_velocity()
+            if predicted is not None:
+                self._note(
+                    t,
+                    "model",
+                    self.filter.update_water_velocity(
+                        np.asarray(predicted, dtype=float),
+                        np.full(3, self.model_velocity_sigma),
+                        name="model",
+                    ),
+                )
+                self.n_model_used += 1
 
         mag = self._fresh(bus, self.mag_channel)
         if mag is not None:
@@ -176,11 +296,30 @@ class EskfEstimator:
                     scaled = np.maximum(np.atleast_1d(sigma) / norm, 1e-9)
                 self.filter.update_magnetometer(measured, self.field_n, scaled)
 
+        buoy = self._fresh(bus, self.buoy_channel)
+        if buoy is not None:
+            sigma = buoy.sigma if buoy.sigma is not None else np.full(2, 2.0)
+            sigma = self._sigma("buoy", np.broadcast_to(np.atleast_1d(sigma), (2,)))
+            # Ölçüm modeli GNSS'inkiyle birebir aynı (yatay konum), o
+            # yüzden `update_gnss` yeniden kullanılıyor; ayrı bir `name`
+            # verilmesinin tek nedeni reddedilen güncellemelerin ayrı
+            # sayılması (karar 201'in aynı gerekçesi).
+            self._reacquire(t, "buoy", [0, 1], self.reacquire_rate)
+            self._note(
+                t,
+                "buoy",
+                self.filter.update_gnss(buoy.value, np.maximum(sigma, 1e-6), name="buoy"),
+            )
+
         gnss = self._fresh(bus, self.gnss_channel)
         if gnss is not None:
             sigma = gnss.sigma if gnss.sigma is not None else np.full(2, 2.0)
             sigma = self._sigma("gnss", np.broadcast_to(np.atleast_1d(sigma), (2,)))
-            self.filter.update_gnss(gnss.value, np.maximum(sigma, 1e-6))
+            # GNSS yalnızca yüzeyde gelir; aradaki su altı bacağı
+            # dakikalar sürer ve kapı tam o yüzden sıfırlama ölçümünü
+            # atıyordu (ölçüldü: %83 red). Boşluk burada da şişirilir.
+            self._reacquire(t, "gnss", [0, 1], self.reacquire_rate)
+            self._note(t, "gnss", self.filter.update_gnss(gnss.value, np.maximum(sigma, 1e-6)))
 
         return self._estimate(t, bus)
 
@@ -280,6 +419,11 @@ class EskfEstimator:
                 [np.nan if self._last_imu_t is None else float(self._last_imu_t)]
             ),
             "nav.imu_skipped": np.array([float(self.imu_skipped)]),
+            # Kestirilen yatay akıntı. Raporlanmak zorunda: model tabanlı
+            # ölü hesabın doğruluğu doğrudan buna bağlı ve yakınsayıp
+            # yakınsamadığı ancak burada görülür. Akıntı durumda değilse
+            # sıfır kalır -- "akıntı yok" değil, "kestirilmiyor" demek.
+            "nav.current": np.asarray(self.filter.nominal.c_n, dtype=float).copy(),
         }
 
 
@@ -326,3 +470,20 @@ def eskf_config_from_sensors(spec, prefix: str = "sensors.imu", **overrides) -> 
         values[field] = float(value)
     values.update(overrides)
     return EskfConfig(**values)
+
+
+def eskf_config_with_current(spec, prefix: str = "sensors.imu", **overrides) -> EskfConfig:
+    """`eskf_config_from_sensors` + yatay akıntı durumu açık.
+
+    Ayrı bir çağrı olmasının gerekçesi: akıntıyı duruma eklemek filtreyi
+    15'ten 17 duruma çıkarır ve eski bütün ölçümler 15 durumlu yola ait.
+    Varsayılanı değiştirmek, karşılaştırılabilirliği sessizce kırardı
+    (karar 211'in `estimate_mag_bias` için verdiği kararın aynısı).
+
+    Zaman sabitleri DFKI FlatFish'ten (arXiv:1805.08011): akıntı için
+    ~1 saat, sapma için ~yarım saat. NPS SANS III de akıntı zaman
+    sabitlerini "saatler mertebesinde" veriyor ve tezgâh denemesinde
+    akıntının ~20 saniyede yakınsadığını bildiriyor.
+    """
+    overrides.setdefault("estimate_current", True)
+    return eskf_config_from_sensors(spec, prefix, **overrides)

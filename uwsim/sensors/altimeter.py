@@ -18,6 +18,21 @@ Gerçekçiliğin üç kaynağı:
 
 Ayrıca çözünürlük (`lsb`) ve ölçüm gürültüsü. Gürültü mesafeyle artar
 (`noise_fraction`), çünkü akustik ölçümün hatası yol uzunluğuyla büyür.
+
+**Varsayılanlar Blue Robotics Ping Sonar'dan gelir** (eldeki donanım,
+`docs/ARASTIRMA_FAZ1.md` §4.3, kaynak 38): huzme genişliği -3 dB'de
+**25°**, yani yarı açı 0,218 rad (RevB'de 30°'den daraltıldı); tipik
+kullanılabilir menzil **100 m**, tipik minimum 0,3 m; menzil
+çözünürlüğü **menzilin %0,5'i** (`noise_fraction = 0.005`).
+`half_angle = 0` (kalem huzme) bir **model seçeneğidir**, gerçek bir
+iskandil değil: koni dikeyi içerdiği sürece eğim hatasını yutar ve
+irtifayı olduğundan iyi gösterir. Bu yüzden varsayılan 0 değil 0,218.
+
+**Zincir etkisi -- optik akış için kritik.** Hız = akış × irtifa
+olduğundan Ping'in %0,5 menzil hatası doğrudan **%0,5 hız ölçek
+hatasıdır** (300 m yolda 1,5 m). O yüzden bu sayı `VelocityAid`in
+`scale_error` alanına da geçer, `sigma_v_per_meter`e değil:
+sistematiktir, gürültü değil.
 """
 
 from __future__ import annotations
@@ -36,7 +51,8 @@ class Altimeter:
     """Aşağı bakan tek huzmeli altimetre.
 
     Attributes:
-        half_angle: Huzme yarı açısı (rad). 0 = ideal kalem huzme.
+        half_angle: Huzme yarı açısı (rad). 0 = ideal kalem huzme
+            (**gerçek bir iskandil değil**; Ping Sonar 0.218 = 25°).
         direction: Huzme ekseni, gövde çerçevesinde (varsayılan aşağı = +z).
         min_range, max_range: Menzil kapısı (m).
         sigma: Sabit ölçüm gürültüsü (m).
@@ -47,11 +63,13 @@ class Altimeter:
 
     name: str = "altimeter"
     rate_hz: float = 10.0
-    half_angle: float = 0.0
+    # Ping Sonar: 25° huzme genişliği (-3 dB) -> yarı açı 0.218 rad.
+    half_angle: float = 0.218
     direction: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.0, 1.0]))
     position: np.ndarray = field(default_factory=lambda: np.zeros(3))
     min_range: float = 0.3
-    max_range: float = 50.0
+    # Ping Sonar tipik kullanılabilir menzil 100 m (eski 50 m yer tutucuydu).
+    max_range: float = 100.0
     sigma: float = 0.0
     noise_fraction: float = 0.0
     dropout: float = 0.0

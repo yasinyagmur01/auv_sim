@@ -14,6 +14,30 @@ Bunun nedeni adım boyutundan bağımsızlık: doğrudan "her adımda p
 olasılıkla tespit" dersek, 1 kHz'de çalışan bir koşu 50 Hz'de çalışandan
 20 kat hızlı tespit eder ve sonuç integrasyon adımına bağlı hale gelir.
 Oran biçiminde beklenen tespit süresi `1/λ`dır ve Δt'den bağımsızdır.
+
+**Faz 2 eki.** `uwsim.perception.optics.OpticalDetectionModel` bu
+vekilin yerine geçebilen bir **optik** modeldir: sönüm -> görünür
+kontrast -> piksel boyu -> olasılık. Aynı arayüzü taşır
+(`rate`/`probability`/`expected_time`/`half_fov`/`confirm_time`), yani
+`MissionGuidance(detection=...)`e doğrudan verilebilir. Eski model
+**silinmedi**: iki modelin aynı koşuda kıyaslanabilmesi, optik modelin
+getirdiği değişikliğin ölçülebilmesinin tek yoludur (karar 403).
+
+Seçim `DETECTION_MODE` ile yapılır ve `make_detection_model()` onu
+okur::
+
+    import uwsim.mission.detection as det
+    det.DETECTION_MODE = "optical"
+    model = det.make_detection_model()
+
+shortcut: anahtar yalnız `make_detection_model()` çağrılan yerde
+geçerli. `uwsim/mission/run.py:289` hâlâ doğrudan `DetectionModel()`
+kuruyor ve o dosya Faz 2 boyunca başka bir ajanın elindeydi, yani
+`run_mission` anahtarı **görmez**. Doğru düzeltme `MissionSetup`e
+`detection: str = "surrogate"` alanı eklemek ve o satırı
+`make_detection_model(setup.detection)` yapmaktır; o yapılana kadar
+ölçüm betikleri `uwsim.mission.run.DetectionModel`i geçici olarak
+değiştiriyor (`docs/VALIDATION_FAZ2_EK.md` §0).
 """
 
 from __future__ import annotations
@@ -22,6 +46,12 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
+
+#: Hangi tespit modeli kullanılacak: `"surrogate"` (zamanlama vekili,
+#: karar 149-152) ya da `"optical"` (optik olasılık modeli, karar 400).
+#: Varsayılan **eski davranış**: bu dosyayı okuyan hiçbir mevcut test
+#: ve hiçbir mevcut ölçüm değişmez.
+DETECTION_MODE = "surrogate"
 
 
 @dataclass(frozen=True)
@@ -82,6 +112,36 @@ class DetectionModel:
         return math.inf if lam <= 0.0 else 1.0 / lam
 
 
+def make_detection_model(mode: str | None = None, **kwargs):
+    """Tespit modelini anahtara göre kurar.
+
+    Args:
+        mode: `"surrogate"` (eski zamanlama vekili) ya da `"optical"`
+            (optik olasılık modeli). `None` ise modül düzeyindeki
+            `DETECTION_MODE` okunur.
+        **kwargs: Seçilen modelin kurucusuna geçirilir.
+
+    Returns:
+        `DetectionModel` ya da `OpticalDetectionModel`. İkisi de aynı
+        arayüzü taşır; `DetectionTracker` ikisiyle de çalışır.
+
+    Raises:
+        ValueError: Tanınmayan kip.
+
+    `uwsim.perception` yalnız `optical` istendiğinde içe aktarılır:
+    görev katmanı algılama katmanına **koşulsuz** bağımlı olmamalı,
+    yoksa eski ölçümler yeni bir paketin varlığına bağlanır.
+    """
+    name = DETECTION_MODE if mode is None else str(mode)
+    if name == "surrogate":
+        return DetectionModel(**kwargs)
+    if name == "optical":
+        from uwsim.perception.optics import OpticalDetectionModel
+
+        return OpticalDetectionModel(**kwargs)
+    raise ValueError(f"bilinmeyen tespit kipi: {name!r}")
+
+
 def relative_geometry(position, yaw: float, target) -> tuple[float, float]:
     """Hedefin `(mesafe, kerteriz)` değerleri; kerteriz gövdeye göre."""
     rel = np.asarray(target, dtype=float)[:2] - np.asarray(position, dtype=float)[:2]
@@ -97,9 +157,15 @@ class DetectionTracker:
     `detected` ilk anlık tespiti, `confirmed` `confirm_time` boyunca
     kesintisiz süren tespiti gösterir. Görev durum makinesi
     `confirmed`'e bakar.
+
+    `model` iki modelden biri olabilir (`DetectionModel` ya da
+    `OpticalDetectionModel`); takipçinin ikisinden de istediği yalnız
+    `rate`, `probability` ve `confirm_time`dır. Tür ipucu bu yüzden
+    gevşek: bir protokol tanımlamak, tek yöntem çağıran bir
+    `dataclass` için fazladan soyutlama olurdu.
     """
 
-    model: DetectionModel
+    model: object
     detected: bool = False
     confirmed: bool = False
     first_detection_t: float | None = None

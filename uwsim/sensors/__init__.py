@@ -22,12 +22,20 @@ from uwsim.sensors.base import (
     sensor_rng,
     white_sigma,
 )
-from uwsim.sensors.config import build_sensors, load_sensor_spec, load_sensors
+from uwsim.sensors.buoy import BuoyPosition, buoy_drag_force, buoy_offset
+from uwsim.sensors.config import (
+    build_sensors,
+    buoy_channel,
+    load_sensor_spec,
+    load_sensors,
+    velocity_channel,
+)
 from uwsim.sensors.depth import P_ATM, DepthSensor
 from uwsim.sensors.dvl import Dvl, beam_directions
 from uwsim.sensors.gnss import Gnss
 from uwsim.sensors.imu import Imu, TriadErrors
 from uwsim.sensors.magnetometer import Magnetometer, field_ned
+from uwsim.sensors.velocity_aid import VelocityAid
 
 __all__ = [
     "P_ATM",
@@ -35,6 +43,7 @@ __all__ = [
     "Altimeter",
     "AxisErrors",
     "BiasRandomWalk",
+    "BuoyPosition",
     "DepthSensor",
     "Dvl",
     "Gnss",
@@ -42,8 +51,12 @@ __all__ = [
     "Magnetometer",
     "SensorSource",
     "TriadErrors",
+    "VelocityAid",
     "beam_directions",
     "build_sensors",
+    "buoy_channel",
+    "buoy_drag_force",
+    "buoy_offset",
     "deg_per_sqrt_hour_to_si",
     "field_ned",
     "load_sensor_spec",
@@ -52,6 +65,7 @@ __all__ = [
     "random_walk_sigma",
     "saturate",
     "sensor_rng",
+    "velocity_channel",
     "white_sigma",
     "wrap_angle",
 ]

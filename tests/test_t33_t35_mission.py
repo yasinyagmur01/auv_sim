@@ -619,9 +619,13 @@ def test_the_field_declares_what_is_still_unknown(field_geometry):
     kötü hatanın küçük bir örneğidir.
     """
     unknown = field_geometry.unknown_values()
+    # Deniz derinliği hâlâ duyurulmadı (Madde 4.3.1); 20 m yalnızca
+    # basınç dayanımı şartıdır (Madde 4.1.1).
     assert "bottom_depth" in unknown
-    assert "squares.kare1" in unknown and "squares.kare2" in unknown
-    assert len(unknown) >= 5
+    assert "4.3.1" in field_geometry.sources["bottom_depth"]
+    # Kare **boyu** artık varsayım değil: Madde 7.2.1 "en az 4 m x 4 m".
+    assert "squares.kare1" not in unknown and "squares.kare2" not in unknown
+    assert len(unknown) >= 4
 
 
 def test_a_hysteresis_wider_than_the_square_is_refused():
@@ -649,6 +653,11 @@ def test_search_pattern_covers_the_square(field_geometry):
     assert gaps.max() <= MissionProfile().lane_spacing + 1e-6
     half = square.size / 2.0 - 0.5
     assert lanes[0] == pytest.approx(-half) and lanes[-1] == pytest.approx(half)
+    # Şerit sayısı tek: ortadaki şerit merkezden geçer, yani o şerit
+    # boyunca kare merkezinin kerterizi sıfırdır. 4 m'lik karede bu
+    # tespitin **koşulu** (karar 232).
+    assert len(lanes) % 2 == 1, f"çift şerit: merkezden geçen şerit yok ({lanes})"
+    assert lanes[len(lanes) // 2] == pytest.approx(0.0)
 
 
 def test_the_full_mission_scores_every_item(mission_run):

@@ -30,6 +30,8 @@ ROS2_TOPICS: dict[str, tuple[str, str]] = {
     "altimeter": ("/uwsim/altimeter", "sensor_msgs/msg/Range"),
     "mag.field": ("/uwsim/mag", "sensor_msgs/msg/MagneticField"),
     "gnss": ("/uwsim/gps/fix", "sensor_msgs/msg/NavSatFix"),
+    "akis.ground": ("/uwsim/flow/twist", "geometry_msgs/msg/TwistWithCovarianceStamped"),
+    "buoy": ("/uwsim/buoy/fix", "sensor_msgs/msg/NavSatFix"),
     "nav.p_n": ("/uwsim/nav/pose", "geometry_msgs/msg/PoseWithCovarianceStamped"),
     "cmd.pwm": ("/uwsim/cmd/pwm", "mavros_msgs/msg/OverrideRCIn"),
     "mission.phase": ("/uwsim/mission/phase", "std_msgs/msg/String"),
@@ -45,6 +47,25 @@ MAVLINK_MESSAGES: dict[str, tuple[str, str]] = {
     "truth.p_n": ("HIL_STATE_QUATERNION", "lat,lon,alt"),
     "truth.q": ("HIL_STATE_QUATERNION", "attitude_quaternion"),
     "cmd.pwm": ("RC_CHANNELS_OVERRIDE", "chan1_raw..chan8_raw"),
+    # ArduSub'un DVL yolu **delta-konum**dur, hız değil: `VISION_POSITION_DELTA`
+    # (ArduSub 4.1-beta ve sonrası; `ardusub.com/developers/dvl-integration.html`,
+    # artık arşiv). Copter tarafında `VISION_SPEED_ESTIMATE` ve
+    # `VISION_POSITION_ESTIMATE` var ve `VISO_TYPE 2` ile kullanılıyor, ama
+    # ArduSub o yolu desteklemiyor -- köprüden `VISION_SPEED_ESTIMATE`
+    # yollamak sessizce hiçbir şey yapmazdı. Hız yardımı (DVL ya da görsel)
+    # bu yüzden delta-konuma çevrilerek gönderilir.
+    # Gereken parametreler: `VISO_TYPE 1`, `AHRS_EKF_TYPE 3`, `EK3_ENABLE 1`,
+    # `EK2_ENABLE 0`, `EK3_SRC1_POSXY 6`, `EK3_SRC1_VELXY 6` (6 = ExternalNav).
+    # Doğrulama: QGC'de `EKF3 IMU0 FUSING ODOMETRY` görülmeden POSHOLD'a
+    # geçilmez. Üreticinin kendi uyarısı: "DVL entegrasyonu BETA aşamasında".
+    "dvl.ground": ("VISION_POSITION_DELTA", "position_delta,angle_delta,time_delta_usec"),
+    "akis.ground": ("VISION_POSITION_DELTA", "position_delta,angle_delta,time_delta_usec"),
+    # Şamandıranın fix'i araca **dışarıdan** gelen bir GPS'tir, aracın kendi
+    # alıcısı değil: `GPS_INPUT` tam bu iş içindir (HIL_GPS ise HIL kipine
+    # aittir ve gerçek uçuşta kullanılmaz). Saha tuzağı: UGPS2 + DVL
+    # birlikteyken harici GPS EKF3'te kapatılmazsa `MAV_CMD_DP_SET_MODE
+    # command failed` alınıyor (Blue Robotics forumu, kaynak 45).
+    "buoy": ("GPS_INPUT", "lat,lon,hdop,horiz_accuracy"),
 }
 
 #: Simüle veri yasağı (şartname madde 7.3.1, 7.3.2.3). Köprüden çıkan

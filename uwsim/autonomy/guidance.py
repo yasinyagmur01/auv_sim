@@ -153,6 +153,22 @@ class PathFollower:
     waypoints: list[Waypoint]
     config: LosConfig = field(default_factory=LosConfig)
     start: np.ndarray | None = None
+    #: Son waypoint geçilince başa dönülsün mü. **Arama desenleri için
+    #: zorunlu:** döngüsüz bir takipçi bitince `active` son waypoint'te
+    #: kalıyor, `_leg_done` her adımda "geçildi" diyor ve araç o ayağın
+    #: yönünde **sonsuza kadar** seyretmeye devam ediyor. 4 m'lik karede
+    #: ölçüldü: Kare 2 deseni ~60 s'de bitiyor, kalan 60 s'de araç
+    #: kareden 21 m uzağa gidiyor, kare içinde yüzeye çıkamıyor ve
+    #: tespit için kareye bakamıyor (karar 233).
+    #:
+    #: shortcut: taşma yalnız döngü açıkken engelleniyor, yani arama
+    #: fazlarında; öteki fazlarda taşma hâlâ var ve orada **fazın
+    #: muhafızı** maskeliyor. Tek waypoint'li bir yolda döngü zaten
+    #: bir şey değiştirmez (aynı noktaya yeniden nişan alınır), o
+    #: yüzden varış ve seyir fazları için çözüm bu değil: takipçinin
+    #: `finished` durumunda ilerlemeyi kesmesi (surge 0) gerekir.
+    #: Muhafız bir fazda kapanmayı garanti etmediği anda yükseltilmeli.
+    loop: bool = False
     index: int = 0
     integral: float = 0.0
     finished: bool = False
@@ -229,6 +245,13 @@ class PathFollower:
     def _advance(self) -> None:
         if self.index + 1 >= len(self.waypoints):
             self.finished = True
+            if self.loop:
+                # Desen baştan koşar. `finished` yine de işaretleniyor:
+                # "bir tur tamamlandı" bilgisi raporda duruyor, ama
+                # görev durum makinesinin arama fazları zaten `finished`
+                # okumuyor (guard tespit onayı).
+                self.index = 0
+                self.integral = 0.0
             return
         self.index += 1
         self.integral = 0.0

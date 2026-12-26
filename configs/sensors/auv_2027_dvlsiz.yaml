@@ -1,0 +1,146 @@
+# configs/sensors/auv_2027_dvlsiz.yaml
+#
+# Gercek aviyonik (2026-12-13 gorseli): Pixhawk V6X, Bar30, Ping Sonar,
+# Holybro H-RTK F9P Helical, ZED 2i, Jetson Orin NX. **DVL YOK.**
+# Hiz yardimi: YOK (taban: hicbir hiz kaynagi)
+#
+# Gurultu buyuklukleri hala YER TUTUCU (A1 Allan varyansi olculmedi).
+# Hiz yardiminin sayilari asagidaki `source` alanlarinda gerekcelendirildi.
+#
+# ÖRNEK SENSÖR TAKIMI -- GÜRÜLTÜ BÜYÜKLÜKLERİ YER TUTUCUDUR.
+#
+# Şartname Madde 7.2.1 zorunlu donanım listesi: kamera + ışık +
+# altimetre/iskandil/DVL + IMU veya manyetometre + GPS/GNSS. Bu dosya o
+# listenin simüle edilebilen kısmını kurar (kamera kapsam dışı,
+# SIM_SPEC_2 Bölüm 8).
+#
+# Yapı doğrudur, sayılar değil: her yer tutucu değer `source` alanında
+# öyle işaretlidir. Gerçek değerler datasheet'ten gelir. Bir sensörün
+# biçimi doğru olup büyüklüğü 10 kat yanlış olabilir; bu, kestirim
+# sonuçlarını niteliksel olarak doğru, niceliksel olarak güvenilmez yapar.
+#
+# Gürültü yoğunlukları SI kökündedir (rad/s/√Hz, m/s²/√Hz, Pa/√Hz).
+# Datasheet `°/√h` veriyorsa `deg_per_sqrt_hour_to_si` ile çevir.
+# Birim `dimensionless` yazılıdır çünkü pint bu birimleri ifade edemez;
+# gerçek birim `source` alanındadır (SIM_SPEC 7.4'ün added_mass_diag için
+# verdiği kararın aynısı).
+
+name: auv_2027_dvlsiz
+
+sensors:
+  imu:
+    type: imu
+    note: "MEMS sınıfı, tüketici/endüstriyel arası"
+    rate_hz: {value: 200.0, unit: Hz, source: "YER TUTUCU -- tipik MEMS IMU çıkış oranı"}
+    latency: {value: 0.004, unit: s, source: "YER TUTUCU -- veri yolu + filtre gecikmesi"}
+    position:
+      value: [0.05, 0.0, -0.02]
+      unit: m
+      source: "YER TUTUCU -- CAD'den gelecek (IMU gövde orijninde değil)"
+    gyro:
+      noise_density:
+        value: 1.75e-4
+        unit: dimensionless
+        source: "YER TUTUCU -- rad/s/sqrt(Hz); 0.6 deg/sqrt(h) karsiligi"
+      bias_density:
+        value: 5.0e-6
+        unit: dimensionless
+        source: "YER TUTUCU -- rad/s/sqrt(s) bias rastgele yuruyusu"
+      limit:
+        value: 34.9
+        unit: dimensionless
+        source: "YER TUTUCU -- rad/s; +-2000 deg/s doyma"
+      lsb:
+        value: 1.33e-3
+        unit: dimensionless
+        source: "YER TUTUCU -- rad/s; 16 bit / +-2000 deg/s"
+    accel:
+      noise_density:
+        value: 1.2e-3
+        unit: dimensionless
+        source: "YER TUTUCU -- m/s^2/sqrt(Hz)"
+      bias_density:
+        value: 2.0e-5
+        unit: dimensionless
+        source: "YER TUTUCU -- m/s^2/sqrt(s)"
+      limit:
+        value: 157.0
+        unit: dimensionless
+        source: "YER TUTUCU -- m/s^2; +-16 g doyma"
+      lsb:
+        value: 4.8e-3
+        unit: dimensionless
+        source: "YER TUTUCU -- m/s^2; 16 bit / +-16 g"
+
+  depth:
+    type: depth
+    note: "Mutlak basinc sensoru. rho_assumed verilmedi: ideal kalibrasyon."
+    rate_hz: {value: 20.0, unit: Hz, source: "YER TUTUCU"}
+    latency: {value: 0.01, unit: s, source: "YER TUTUCU"}
+    noise_density:
+      value: 20.0
+      unit: dimensionless
+      source: "YER TUTUCU -- Pa/sqrt(Hz); ~2 mm su sutunu"
+    bias_pa: {value: 50.0, unit: Pa, source: "YER TUTUCU -- kalibrasyon artigi"}
+    k_dyn:
+      value: 0.0
+      unit: dimensionless
+      source: "ideal statik port varsayimi; akisa bakan port icin 1.0 denenmeli"
+    position:
+      value: [-0.1, 0.0, 0.0]
+      unit: m
+      source: "YER TUTUCU -- CAD'den gelecek"
+
+  altimeter:
+    type: altimeter
+    note: "Asagi bakan tek huzmeli iskandil -- Oto Irtifa girdisi"
+    rate_hz: {value: 10.0, unit: Hz, source: "YER TUTUCU"}
+    latency: {value: 0.02, unit: s, source: "YER TUTUCU -- akustik ucus suresi + isleme"}
+    half_angle:
+      value: 0.218
+      unit: dimensionless
+      source: "Blue Robotics Ping Sonar urun sayfasi -- rad; 25 derece huzme genisligi (-3 dB). ARASTIRMA_FAZ1 4.3 + kaynak 38"
+    min_range: {value: 0.3, unit: m, source: "Ping Sonar: tipik minimum 0.3 m. ARASTIRMA_FAZ1 4.3"}
+    max_range: {value: 100.0, unit: m, source: "Ping Sonar: tipik kullanilabilir menzil 100 m. ARASTIRMA_FAZ1 4.3"}
+    sigma: {value: 0.01, unit: m, source: "YER TUTUCU -- sabit bilesen; olculmedi, noise_fraction baskin"}
+    noise_fraction:
+      value: 0.005
+      unit: dimensionless
+      source: "Ping Sonar: menzil cozunurlugu menzilin %0.5'i. ARASTIRMA_FAZ1 4.3"
+    dropout:
+      value: 0.10
+      unit: dimensionless
+      source: "Cerulean Tracker 650 Expectations benzesimi: yumusak camur / bitki ortusu, 0.05-0.20. ARASTIRMA_FAZ1 4.3"
+
+  gnss:
+    type: gnss
+    note: "Yalnizca anten su ustundeyken. Dikey bilesen yayinlanmaz."
+    rate_hz: {value: 1.0, unit: Hz, source: "YER TUTUCU"}
+    latency: {value: 0.1, unit: s, source: "YER TUTUCU"}
+    ttff: {value: 30.0, unit: s, source: "YER TUTUCU -- soguk fix suresi"}
+    warm_ttff: {value: 2.0, unit: s, source: "YER TUTUCU -- sicak fix suresi"}
+    warm_hold: {value: 120.0, unit: s, source: "YER TUTUCU -- sicak baslatma penceresi"}
+    sigma_white: {value: 1.0, unit: m, source: "YER TUTUCU -- beyaz yatay hata"}
+    sigma_corr: {value: 1.5, unit: m, source: "YER TUTUCU -- ilintili yatay hata"}
+    tau_corr: {value: 120.0, unit: s, source: "YER TUTUCU -- ilinti zaman sabiti"}
+    position:
+      value: [-0.2, 0.0, -0.15]
+      unit: m
+      source: "YER TUTUCU -- anten govde ustunde"
+
+  mag:
+    type: magnetometer
+    note: "Ham alan vektoru yayinlanir; kerteriz kestirimcinin isi"
+    rate_hz: {value: 20.0, unit: Hz, source: "YER TUTUCU"}
+    noise_density:
+      value: 30.0
+      unit: dimensionless
+      source: "YER TUTUCU -- nT/sqrt(Hz)"
+    hard_iron:
+      value: [300.0, -150.0, 200.0]
+      unit: dimensionless
+      source: "YER TUTUCU -- nT; kalibrasyon artigi"
+    current_coupling:
+      value: [2.0, 1.0, -1.5]
+      unit: dimensionless
+      source: "YER TUTUCU -- nT/N; itici akiminin alan bozulmasi, olculmeli"

@@ -23,12 +23,14 @@ from uwsim.autonomy.guidance import LosConfig, PathFollower, Waypoint
 from uwsim.mission.detection import DetectionModel, DetectionTracker, relative_geometry
 from uwsim.mission.field import FieldGeometry
 from uwsim.mission.fsm import MissionContext, MissionFsm, Phase, default_plan
+
+# Eşikler puanlayıcıyla **aynı** olmak zorunda: iki yerde tutulurken
+# şartnamenin 4 m varış yarıçapı (Madde 7.2.1) yalnızca birinde
+# güncellenirse güdüm puanlamadan başka bir yere nişan alır.
+from uwsim.mission.scoring import ARRIVAL_RADIUS, SURFACE_DEPTH
 from uwsim.sensors.base import sensor_rng
 
-#: Yüzeyde sayılmak için en çok bu derinlik (m).
-SURFACE_DEPTH = 0.35
-#: Varışta sayılmak için yatay yarıçap (m).
-ARRIVAL_RADIUS = 3.0
+__all__ = ["ARRIVAL_RADIUS", "SURFACE_DEPTH", "MissionGuidance", "MissionProfile", "square_search"]
 
 
 @dataclass
@@ -44,6 +46,25 @@ class MissionProfile:
     #: 4 m menzilde 30° yarım görüş açısı yaklaşık 2·4·tan(30°) = 4.6 m
     #: yan kapsama verir; 4 m aralık örtüşmeli kapsama demektir.
     lane_spacing: float = 4.0
+    #: Verilirse dikey eksen **irtifayla** sürülür (Oto İrtifa), derinlikle
+    #: değil. Kamera tabanlı hız yardımı için bu bir tercih değil
+    #: zorunluluktur: yardımın kilidi irtifaya bağlıdır ve derinlik
+    #: tutmak zemini takip etmez. 20 m dipte 17 m derinlik tutmak,
+    #: 1 m'lik bir derinlik hatasının aracı zemine sokması demektir;
+    #: ölçüldü (ilk deneme aracı zeminin 2.7 m altında seyretti, model
+    #: zemin çarpışmasını içermediği için de sessizce devam etti).
+    cruise_altitude: float | None = None
+    search_altitude: float | None = None
+
+    def _vertical(self, altitude: float | None, depth: float) -> dict:
+        """`Waypoint`in dikey eksen argümanı: irtifa varsa o, yoksa derinlik."""
+        return {"altitude": float(altitude)} if altitude is not None else {"depth": float(depth)}
+
+    def cruise_vertical(self) -> dict:
+        return self._vertical(self.cruise_altitude, self.cruise_depth)
+
+    def search_vertical(self) -> dict:
+        return self._vertical(self.search_altitude, self.search_depth)
 
 
 def square_search(square, profile: MissionProfile) -> list[Waypoint]:
@@ -68,6 +89,16 @@ def square_search(square, profile: MissionProfile) -> list[Waypoint]:
     # ceil: istenen aralıktan **geniş** şerit aralığı kapsama boşluğu
     # bırakır. round ile 9 m'ye 3 şerit düşüyordu (aralık 4.5 m > 4.0 m).
     n_lanes = max(2, int(math.ceil(2.0 * half / spacing)) + 1)
+    # Şerit sayısı **tek** olmak zorunda: ortadaki şerit karenin
+    # merkezinden geçer ve o şerit boyunca merkezin kerterizi sıfırdır.
+    # Kare 4 m'ye inince (Madde 7.2.1) bu bir incelik olmaktan çıktı:
+    # 1.5 m'lik iki şeritte merkez görüş açısının (±30°) **hiç** içine
+    # girmiyor -- şerit boyunca kerteriz 45° ile 90° arasında kalıyor --
+    # ve Kare 2 fazı 120 s zaman aşımına düşüyordu (ölçüldü). Tespit
+    # vekili hedefi kare merkezinde varsaydığı için (obje konumu `TBD`,
+    # Madde 7.2.1) desenin merkezden geçmesi gerekiyor.
+    if n_lanes % 2 == 0:
+        n_lanes += 1
     out: list[Waypoint] = []
     index = 0
     for lane in range(n_lanes):
@@ -81,7 +112,7 @@ def square_search(square, profile: MissionProfile) -> list[Waypoint]:
                 Waypoint(
                     x=float(point[0]),
                     y=float(point[1]),
-                    depth=profile.search_depth,
+                    **profile.search_vertical(),
                     speed=profile.search_speed,
                     capture_radius=1.0,
                     name=f"{square.name}_serit{lane}_{index}",
@@ -103,6 +134,12 @@ class MissionGuidance:
             puan kaybıyla).
         seed: Tespit rastgeleliği bu tohumdan türetilir (SIM_SPEC 2.3).
         mission_timeout: Toplam görev süresi (s).
+        object_square: Tespit objesinin bulunduğu karenin adı. `None`
+            ise tohumdan **kurayla** çekilir (Madde 7.2.1: maçta tek
+            obje var, karelerden birinde, kura ile). Bu alan
+            simülasyonun **gerçeğidir**, güdümün girdisi değil: araç
+            hangi karede olduğunu bilmediği için iki kareyi de aramak
+            zorunda ve `step` bu alanı hiç okumaz (karar 229).
     """
 
     field_geometry: FieldGeometry
@@ -111,10 +148,18 @@ class MissionGuidance:
     seed: int = 0
     mission_timeout: float = 600.0
     plan: dict = field(default_factory=default_plan)
+    object_square: str | None = None
 
     def __post_init__(self) -> None:
         self.fsm = MissionFsm(plan=dict(self.plan))
         self._rng = sensor_rng(self.seed, "detection")
+        if self.object_square is None and self.field_geometry.squares:
+            names = [sq.name for sq in self.field_geometry.squares]
+            # Kura tespit rastgeleliğinden **ayrı** akıştan çekilir:
+            # aynı kurayla farklı tespit gürültüsü koşmak mümkün olmalı.
+            self.object_square = str(sensor_rng(self.seed, "kura").choice(names))
+        elif self.object_square is not None:
+            self.field_geometry.square(self.object_square)  # adı doğrula
         # **Kare başına ayrı takipçi.** Tek takipçi paylaşıldığında
         # `confirmed` kalıcı olduğu için Kare 2 fazı girildiği anda
         # (ölçüm: 0.02 s sonra) tamamlanmış sayılıyordu -- Kare 1'in
@@ -143,7 +188,7 @@ class MissionGuidance:
                     Waypoint(
                         x=float(kare1.center[0]),
                         y=float(kare1.center[1]),
-                        depth=profile.cruise_depth,
+                        **profile.cruise_vertical(),
                         speed=profile.cruise_speed,
                         capture_radius=kare1.size / 2.0,
                         name="kare1_giris",
@@ -152,13 +197,16 @@ class MissionGuidance:
                 config=los,
                 start=geometry.start,
             ),
-            Phase.SQUARE_1: PathFollower(square_search(kare1, profile), config=los),
+            # Arama deseni **döngüsel**: desen fazın zaman aşımından
+            # kısa sürüyor ve döngüsüz takipçi aracı kareden çıkarıyor
+            # (karar 233).
+            Phase.SQUARE_1: PathFollower(square_search(kare1, profile), config=los, loop=True),
             Phase.TRANSIT_2: PathFollower(
                 [
                     Waypoint(
                         x=float(kare2.center[0]),
                         y=float(kare2.center[1]),
-                        depth=profile.cruise_depth,
+                        **profile.cruise_vertical(),
                         speed=profile.cruise_speed,
                         capture_radius=kare2.size / 2.0,
                         name="kare2_giris",
@@ -166,13 +214,13 @@ class MissionGuidance:
                 ],
                 config=los,
             ),
-            Phase.SQUARE_2: PathFollower(square_search(kare2, profile), config=los),
+            Phase.SQUARE_2: PathFollower(square_search(kare2, profile), config=los, loop=True),
             Phase.RETURN: PathFollower(
                 [
                     Waypoint(
                         x=float(geometry.arrival[0]),
                         y=float(geometry.arrival[1]),
-                        depth=profile.cruise_depth,
+                        **profile.cruise_vertical(),
                         speed=profile.cruise_speed,
                         capture_radius=ARRIVAL_RADIUS,
                         name="varis",
@@ -331,7 +379,10 @@ class MissionGuidance:
 
     def summary(self) -> str:
         """İnsan okunur görev özeti; raporda kullanılır."""
-        lines = [f"görev: {self.field_geometry.name}  son faz: {self.fsm.phase}"]
+        lines = [
+            f"görev: {self.field_geometry.name}  son faz: {self.fsm.phase}"
+            f"  obje: {self.object_square} (kura)"
+        ]
         lines += [f"  {record}" for record in self.fsm.history]
         for name, tracker in self._trackers.items():
             lines.append(
