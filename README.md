@@ -11,7 +11,8 @@ Araç ve görevden bağımsız, Fossen 6-DOF modeline dayalı bir su altı arac�
 simülasyonu. Su akışkan olarak çözülmez; suyun araca uyguladığı kuvvetler
 (hidrostatik + hidrodinamik) parametrik modellerle hesaplanır.
 
-Tam spesifikasyon: [`SIM_SPEC.md`](SIM_SPEC.md). Tasarım kararları:
+Tam spesifikasyon: [`SIM_SPEC.md`](SIM_SPEC.md) (M0-M5) ve
+[`SIM_SPEC_2.md`](SIM_SPEC_2.md) (M6 ve sonrası). Tasarım kararları:
 [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
 > **Yarışma uyarısı.** Bu paket yalnızca simülasyondur ve TEKNOFEST yarışma
@@ -30,6 +31,34 @@ Tam spesifikasyon: [`SIM_SPEC.md`](SIM_SPEC.md). Tasarım kararları:
 | M3 | Akıntı ve yüzey (T6, T7a, T7b) | tamam |
 | M4 | İticiler (T10) | tamam |
 | M5 | Doğrulama altyapısı (çift doğrulama) | tamam |
+| M6 | Ayrık zaman omurgası ve sensörler (T13-T18) | tamam |
+| M7 | Aktüatör gerçekçiliği: ölü bant, doyma, batarya (T19-T22) | tamam |
+| M8 | Kontrol: irtifa, kerteriz, derinlik, hız (T23-T28) | tamam |
+| M9 | ESKF kestirimi, kontrolün kestirime bağlanması (T29-T32) | tamam |
+| M10 | Güdüm, görev durum makinesi, saha (T33-T35) | tamam |
+| M11 | Puanlama ve Monte Carlo kampanyası (T36-T38) | tamam |
+| M12 | Kablo, akıntı profili, eğimli zemin, dalga (T39-T41, T44-T46) | tamam |
+| M13 | Toplu türev, paralel koşu, gerçek zamanlı kip (T42, T43) | tamam |
+| — | DVL'siz navigasyon, optik tespit, görsel ikiz | tamam |
+| — | Gerçek araç ölçümleriyle kıyas | **yapılmadı** |
+
+## Görev sonuçları (2026-12-26)
+
+TEKNOFEST 2027 görevi baştan sona koşuluyor: iki kare, obje arama, varış.
+Ortalama görev puanı, 100 üzerinden:
+
+| Konum yöntemi | Obje tespiti | Koşu | Puan |
+|---|---|---|---|
+| Yüzey şamandırasında GPS | basit model | 50 | 92 |
+| Araca takılı GPS | basit model | 50 | 77 |
+| Yüzey şamandırasında GPS | optik model, bulanık su (6 NTU) | 16 | 84 |
+| Yüzey şamandırasında GPS | optik model, berrak su (1 NTU) | 8 | 92 |
+
+İlk iki satır, son arama düzeltmesinden önceki kodla koşuldu. Dip derinliği,
+akıntı ve itki hatası **varsayımdır**; araç parametrelerinin ve sensör
+gürültülerinin çoğu hâlâ yer tutucudur (`source` alanlarında yazar). Bu
+yüzden puanlar yöntemleri kıyaslamak içindir, yarışma tahmini değildir.
+Ayrıntı ve hata payları: [`docs/VALIDATION_GOREV.md`](docs/VALIDATION_GOREV.md).
 
 ## Kurulum
 
@@ -59,6 +88,19 @@ python -m uwsim.cli --vehicle configs/vehicles/example_auv.yaml --env configs/en
 
 Çıktı CSV'si her satırda durumu, ivmeyi ve **kuvvet dökümünü** (her fizik
 teriminin 6 bileşeni ayrı ayrı) taşır; hata ayıklamanın ana aracı budur.
+
+Tam görevi koşup üç boyutlu izleme sayfası üretir (koşu başına ~2 dakika;
+çıkan dosya internetsiz açılır):
+
+```powershell
+python -m tools.gorsel_ikiz --kip samandira --seed 1 --ac
+```
+
+Görev kampanyası; yarıda kesilirse aynı komutla kaldığı yerden sürer:
+
+```powershell
+python -m tools.kampanya --cases samandira gps_arac --seeds 8 --out runs/kampanya/deneme.jsonl
+```
 
 ## Testler
 
