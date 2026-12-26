@@ -79,6 +79,7 @@ def mission_run(sea, field_geometry):
         altimeter=True,
     )
     guidance = MissionGuidance(field_geometry, MissionProfile(), detection=DetectionModel(), seed=1)
+    sensors.append(guidance.camera())
     result, _ = closed_loop(
         env,
         veh,
@@ -112,14 +113,13 @@ def test_t33_the_mission_reaches_arrival(mission_run):
     assert Phase.ABORT not in visited, "nominal koşuda iptale gidildi"
 
 
-def test_t33_both_squares_are_detected_independently(mission_run):
-    """İki karenin tespiti bağımsız izlenir.
+def test_t33_the_object_is_found_only_where_it_is(mission_run):
+    """Tek obje var ve kamera onu yalnız **bulunduğu** karede görür.
 
-    İlk yazımda tek bir `DetectionTracker` paylaşılıyordu; `confirmed`
-    kalıcı olduğu için Kare 2 fazı girildikten **0.02 saniye sonra**
-    tamamlanmış sayılıyordu: Kare 1'in tespiti Kare 2'nin puanını
-    veriyordu. Test bu hatayı yeniden yakalayabilmek için onay
-    zamanlarının ayrı ve fazlarının içinde olmasını istiyor.
+    Eski sürüm her karede merkezde bir hedef varsayıyordu: araç boş
+    karede de "tespit" yapıp aramayı yarıda kesiyordu (karar 414). Boş
+    karede desen tamamlanır, dolu karede obje bulununca biter; ikisinde
+    de araç yüzeye çıkmadan önce karenin ortasına döner.
     """
     _, guidance = mission_run
     records = {r.frm: r for r in guidance.fsm.history}
@@ -127,12 +127,13 @@ def test_t33_both_squares_are_detected_independently(mission_run):
         record = records[phase]
         assert record.reason == "tamamlandı", f"{phase} {record.reason} ile bitti"
 
+    assert guidance.object_found_t is not None, guidance.summary()
+    full = Phase.SQUARE_1 if guidance.object_square == "kare1" else Phase.SQUARE_2
     entries = {r.to: r.t for r in guidance.fsm.history}
-    exits = {r.frm: r.t for r in guidance.fsm.history}
-    duration_2 = exits[Phase.SQUARE_2] - entries[Phase.SQUARE_2]
-    assert duration_2 > 1.0, (
-        f"Kare 2 yalnızca {duration_2:.3f} s sürdü: tespit Kare 1'den devralınmış"
-    )
+    assert entries[full] - 20.0 <= guidance.object_found_t <= records[full].t
+    # Araç kareye girdiği anda çıkışa geçmez: önce ortaya gelir.
+    for phase in (Phase.SQUARE_1, Phase.SQUARE_2):
+        assert records[phase].t - entries[phase] > 1.0, f"{phase} anında bitti"
 
 
 def test_t33_the_vehicle_stays_inside_the_field(mission_run):
@@ -147,13 +148,12 @@ def test_t33_the_vehicle_stays_inside_the_field(mission_run):
 
 
 def test_t33_phase_is_recorded_in_the_channels(mission_run):
-    """Görev durumu kayda geçer: faz, çapraz yol hatası, tespit oranı."""
+    """Görev durumu kayda geçer: faz, çapraz yol hatası, tespit."""
     result, guidance = mission_run
     for name in (
         "mission.phase",
         "mission.t_in_phase",
         "mission.cross_track",
-        "mission.detect_rate",
         "mission.detect_confirmed",
     ):
         assert name in result.channels, f"kanal yok: {name}"
@@ -216,7 +216,7 @@ def test_t34_the_mission_always_terminates_under_random_contexts():
                     surfaced=bool(rng.random() < 0.3),
                     gnss_fix=bool(rng.random() < 0.3),
                     inside_square=bool(rng.random() < 0.1),
-                    detection_confirmed=bool(rng.random() < 0.05),
+                    square_done=bool(rng.random() < 0.05),
                     leg_finished=bool(rng.random() < 0.05),
                     at_arrival=bool(rng.random() < 0.05),
                     mission_timeout=600.0,

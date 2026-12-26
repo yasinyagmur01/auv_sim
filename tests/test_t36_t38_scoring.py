@@ -264,6 +264,7 @@ def test_t37_the_real_runner_plugs_in(tmp_path):
             # bağlı olurdu.
             object_square="kare1",
         )
+        sensors.append(guidance.camera())
         result, _ = closed_loop(
             env,
             veh,

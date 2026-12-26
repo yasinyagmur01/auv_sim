@@ -262,15 +262,15 @@ def score_run(result, guidance, *, duration: float = MISSION_SECONDS) -> ScoreCa
 
     Ölçütler yörüngeden okunur:
 
-    * `kareN_yuzey`: araç o karenin **içindeyken** yüzeye çıktı mı.
-      Durum makinesinin "kare tamamlandı" demesi yetmez.
-    * `tespit_gosterim`: **objenin bulunduğu** karenin tespit takipçisi
-      onayladı mı. Maçta tek obje var ve hangi karede olduğu kurayla
-      belirleniyor (`guidance.object_square`).
+    * `kareN_yuzey`: araç o karenin **içinde, su altından** yüzeye
+      çıktı mı. Durum makinesinin "kare tamamlandı" demesi yetmez.
+    * `tespit_gosterim`: kamera objeyi onayladı mı. Kamera aracın
+      **gerçek** duruşundan görür (`ObjectCamera`), yani kestirimi
+      sapmış bir araç göremediği objeden puan alamaz.
     * `tespit_dogru_kare`: o anda haritaya işaretlenen koordinat, yani
       objenin gerçek konumu + filtrenin konum hatası, **gerçek** karenin
       içine düşüyor mu.
-    * `varis`: varış yarıçapı içinde yüzeye çıkıldı mı.
+    * `varis`: varış yarıçapı içinde, su altından yüzeye çıkıldı mı.
 
     Ayrıca Madde 7.3.1'in yüzeye çıkış bütçesi **ölçülür**
     (`surfacings`, `surface_seconds`) ve aşım `surface_budget_exceeded`
@@ -289,6 +289,10 @@ def score_run(result, guidance, *, duration: float = MISSION_SECONDS) -> ScoreCa
     y = channel.column("y")
     z = channel.column("z")
     surfaced = z <= SURFACE_DEPTH
+    # Puan **çıkışa** verilir, yüzeyde bulunmaya değil: "karelere su
+    # yüzeyinden gidilemez" (Madde 7.3.1). Yüzeyden yüzerek gelen araç
+    # kareyi ya da varışı kazanamaz.
+    rising = surfaced & np.concatenate(([False], ~surfaced[:-1]))
 
     field_geometry = guidance.field_geometry
     card = ScoreCard(duration=duration)
@@ -302,33 +306,29 @@ def score_run(result, guidance, *, duration: float = MISSION_SECONDS) -> ScoreCa
         inside = np.array(
             [square.signed_distance((xi, yi)) < 0.0 for xi, yi in zip(x, y, strict=True)]
         )
-        hit = bool(np.any(inside & surfaced))
+        hit = bool(np.any(inside & rising))
         card.earned[key] = hit
         if hit:
-            card.detail[f"{name}_yuzey_t"] = float(t[np.argmax(inside & surfaced)])
+            card.detail[f"{name}_yuzey_t"] = float(t[np.argmax(inside & rising)])
 
     # Tek obje, tek tespit. Hangi karede olduğu kurayla belirlendi ve
     # **güdüm bunu bilmez**: araç iki kareyi de aramak zorunda.
-    object_square = getattr(guidance, "object_square", None)
-    trackers = getattr(guidance, "_trackers", {})
-    tracker = trackers.get(object_square) if object_square else None
-    confirmed = bool(tracker is not None and tracker.confirmed and tracker.confirm_t is not None)
+    found_t = guidance.object_found_t
+    confirmed = found_t is not None
     card.earned["tespit_gosterim"] = confirmed
     card.earned["tespit_dogru_kare"] = False
     if confirmed:
-        square = field_geometry.square(str(object_square))
-        card.detail["tespit_t"] = float(tracker.confirm_t)
-        offset = _nav_offset(result, float(tracker.confirm_t))
+        square = field_geometry.square(guidance.object_square)
+        card.detail["tespit_t"] = float(found_t)
+        offset = _nav_offset(result, float(found_t))
         card.detail["tespit_konum_hatasi"] = float(np.linalg.norm(offset))
         # Yanlış karede yapılan işaretleme puan almaz: işaretin **gerçek**
         # karenin içinde kalması gerekir. Şartname sınırı da kabul
         # ediyor ("karenin sınır çizgisi üzerindeki işaretler de kabul
         # edilir", Madde 7.3.1), o yüzden eşitlik dahil.
         card.earned["tespit_dogru_kare"] = bool(
-            square.signed_distance(square.center + offset) <= 0.0
+            square.signed_distance(guidance.object_position[:2] + offset) <= 0.0
         )
-
-    card.surfacings, card.surface_seconds = surface_budget(t, surfaced)
 
     # Varış puanı **dönüşe** verilir, başlangıçta bulunmaya değil.
     # Sahanın varış noktası ile kalkış noktası aynı (0, 0) olduğu için
@@ -345,7 +345,7 @@ def score_run(result, guidance, *, duration: float = MISSION_SECONDS) -> ScoreCa
     card.earned["varis"] = False
     if left.size:
         first_departure = int(left[0])
-        returned = inside_arrival & surfaced
+        returned = inside_arrival & rising
         returned[: first_departure + 1] = False
         card.earned["varis"] = bool(np.any(returned))
         card.detail["ayrilis_t"] = float(t[first_departure])
@@ -353,6 +353,11 @@ def score_run(result, guidance, *, duration: float = MISSION_SECONDS) -> ScoreCa
             index = int(np.argmax(returned))
             card.t_finish = float(t[index])
             card.detail["varis_t"] = card.t_finish
+
+    # Bütçe varışta kapanır: araç bitişten sonra yüzeyde bekler ve o süre
+    # görevin değil, koşunun kuyruğudur.
+    until = t.size if card.t_finish is None else int(np.searchsorted(t, card.t_finish)) + 1
+    card.surfacings, card.surface_seconds = surface_budget(t[:until], surfaced[:until])
 
     # Görev bitmediyse kalan süre sıfır; `t_finish` None kalır.
     return card

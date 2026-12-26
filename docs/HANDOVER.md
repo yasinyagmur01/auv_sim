@@ -9,7 +9,28 @@
 > her `YER TUTUCU` değerin hangi ölçümle değişeceği, ölçülen etkiye göre
 > sıralanmış.
 
-Son güncelleme: 2026-12-11.
+Son güncelleme: 2026-12-26 (§0); §1-§11 büyük ölçüde 2026-12-11 tarihlidir.
+
+---
+
+## 0. Güncel durum (2026-12-26)
+
+§2'den sonra eklenenler: DVL'siz navigasyon (Faz 1, 3), su optiği ve
+kamera modeli (Faz 2), görev gerçekliği düzeltmeleri, görsel ikiz.
+
+| Konu | Nerede |
+|---|---|
+| DVL alınmayacak; hız ve konum itki modeli + kamera + şamandıra ya da GPS ile | `docs/ARASTIRMA_FAZ1.md`, `docs/ARASTIRMA_FAZ3_GORSEL_DVL.md` |
+| Kamera ve su optiği, 0,4 m irtifada arama | `docs/ARASTIRMA_FAZ2_RENDER.md`, `docs/VALIDATION_FAZ2_EK.md` |
+| Puanı şişiren hataların düzeltilmesi (kararlar 414-423) | `docs/DECISIONS_FAZ2_EK.md` |
+| Güncel görev kampanyası | `tools/kampanya.py`, `docs/VALIDATION_GOREV.md` |
+| Görsel ikiz | `python -m tools.gorsel_ikiz --kip samandira --seed 1 --ac` |
+| Mekanik ve elektrik ekiplerinden istekler | `docs/ekip/istekler.html` |
+
+> **2026-12-26'dan önceki bütün görev puanları şişkindir** (bu belgenin
+> §5'i ve `docs/VALIDATION.md` dahil): tespit aracın sandığı konumdan
+> yapılıyordu, yüzeyden yüzen araç puan alıyordu. Fizik, sensör ve
+> kontrol ölçümleri bundan etkilenmez.
 
 ---
 

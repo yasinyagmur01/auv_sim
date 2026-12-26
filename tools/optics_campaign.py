@@ -10,14 +10,8 @@ değişmiyordu; olasılık modelinde değişiyor, yani tespit puanı artık bir
     python -m tools.optics_campaign --seeds 50 --cases vekil optik_0.4m_20deg
 
 Bir koşu tek çekirdekte ~2 dakika sürdüğü için süreç havuzu kullanılır.
-Yama (`_patch`) **çocuk süreçte** uygulanır; ana süreçteki bir yama
-havuza geçmezdi.
-
-shortcut: `uwsim.mission.run.DetectionModel` geçici olarak
-değiştiriliyor. `run_mission` modeli doğrudan kuruyor ve `MissionSetup`
-bir `detection` alanı taşımıyor (o dosya Faz 2 boyunca başka bir ajanın
-elindeydi). Doğru düzeltme `MissionSetup.detection` alanı; o eklenince
-buradaki `_patch` ve `_worker` sadeleşir.
+Araç burada 16 m irtifada uçar ve optik kipler gerçek irtifayı gördüğü
+için artık hiç tespit yapamaz; optik ölçüm `tools.kampanya`dadır.
 """
 
 from __future__ import annotations
@@ -76,14 +70,11 @@ CASE_NAMES = (
 
 
 def _worker(args: tuple[str, int, float]) -> tuple[float, float, dict[str, bool]]:
-    """Tek koşu. Çocuk süreçte, yamayı kendisi uygular."""
+    """Tek koşu, çocuk süreçte."""
     name, seed, duration = args
-    import uwsim.mission.run as run_mod
     from uwsim.mission.run import MissionSetup, run_mission
 
-    factory = _factory(name)
-    run_mod.DetectionModel = lambda *a, **k: factory()
-    run = run_mission(MissionSetup(duration=duration, seed=seed))
+    run = run_mission(MissionSetup(duration=duration, seed=seed, detection=_factory(name)()))
     card = run.card
     return (
         card.gp,

@@ -163,7 +163,7 @@ class EskfConfig:
             Sıcaklıkla ve itici akımıyla yavaş değişir.
         estimate_current: **Yatay akıntıyı duruma ekler** (+2 durum, en
             sonda). Gerekçesi modele dayalı ölü hesabın temel sorunu:
-            `velocity_from_thrust` **suya göre** hız verir, yere göre
+            `ThrustVelocityModel` **suya göre** hız verir, yere göre
             değil, ve aradaki fark akıntıdır. Akıntı durum değilse model
             ölçümü sistematik olarak yanlıştır (0,3 m/s akıntı 10
             dakikada 180 m). DFKI FlatFish (arXiv:1805.08011) tam bunu
@@ -516,7 +516,7 @@ class Eskf:
         """**Suya göre** hız: `v_b_water = Rᵀ·(v_n − c_n)`.
 
         `update_dvl`den tek farkı akıntı terimi, ama o fark mimaridir.
-        `velocity_from_thrust` aracın kendi modelinden hız üretir ve o
+        `ThrustVelocityModel` aracın kendi modelinden hız üretir ve o
         hız **suya göredir**; onu yere göre hızmış gibi filtreye vermek,
         akıntıyı sessizce sıfır varsaymaktır. 0,3 m/s'lik bir akıntı
         10 dakikada 180 m eder -- yani varsayımın bedeli varış

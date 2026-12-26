@@ -4,6 +4,7 @@ from uwsim.mission.autonomy import MissionGuidance, MissionProfile, square_searc
 from uwsim.mission.detection import (
     DetectionModel,
     DetectionTracker,
+    ObjectCamera,
     relative_geometry,
 )
 from uwsim.mission.field import DEFAULT_HYSTERESIS, FieldGeometry, Square, load_field
@@ -58,6 +59,7 @@ __all__ = [
     "DeadlockError",
     "DetectionModel",
     "DetectionTracker",
+    "ObjectCamera",
     "FieldGeometry",
     "MissionContext",
     "MissionFsm",

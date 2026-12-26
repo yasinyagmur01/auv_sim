@@ -218,14 +218,10 @@ def section_lane() -> None:
 def section_pattern() -> None:
     """§6 -- arama deseninin tespite etkisi.
 
-    Mevcut `square_search` hedefi kare **merkezinde** varsayiyor
-    (`autonomy._run_detection`, obje konumu TBD) ve karar 232 serit
-    sayisini tek sayiya yuvarlayarak ortadaki seridi merkezden
-    geciriyor. Yani merkez varsayimi altinda kapsama **%100**.
-
-    Obje konumu duyuruldugunda (Madde 7.2.1) bu varsayim dusecek. Bu
-    bolum ikisini ayri olcuyor: merkez varsayimiyla ve objenin kare
-    icinde duzgun dagildigi varsayimiyla.
+    Objenin kare icindeki yeri duyurulmadi (Madde 7.2.1). Bu bolum iki
+    varsayimi ayri olcuyor: obje merkezde ve obje kare icinde duzgun
+    dagilimli. Karar 232 serit sayisini tek yaptigi icin ortadaki serit
+    merkezden gecer, yani ilk varsayimda kapsama **%100**.
     """
     import numpy as np
 
@@ -245,9 +241,6 @@ def section_pattern() -> None:
             else float("nan")
         )
         print(f"{spacing:20.1f} | {len(lanes):14d} | {gap:17.2f}")
-    print("-> `spacing = max(1.5, profile.lane_spacing)` tabani yuzunden")
-    print("   serit araligi 1.5 m'nin ALTINA inemiyor. Optik 0.5-0.6 m")
-    print("   istiyor; desen bunu uretemez (autonomy.py, baska ajanin elinde).")
 
     profile = MissionProfile(lane_spacing=1.5)
     points = np.array([[w.x, w.y] for w in square_search(square, profile)])

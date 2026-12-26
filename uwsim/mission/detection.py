@@ -43,9 +43,11 @@ değiştiriyor (`docs/VALIDATION_FAZ2_EK.md` §0).
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
+
+from uwsim.core.bus import Measurement
 
 #: Hangi tespit modeli kullanılacak: `"surrogate"` (zamanlama vekili,
 #: karar 149-152) ya da `"optical"` (optik olasılık modeli, karar 400).
@@ -85,10 +87,13 @@ class DetectionModel:
         if self.visibility <= 0.0:
             raise ValueError("görüş mesafesi pozitif olmalı")
 
-    def rate(self, distance: float, bearing: float) -> float:
-        """Anlık tespit oranı (1/s)."""
+    def rate(self, distance: float, bearing: float, altitude: float | None = None) -> float:
+        """Anlık tespit oranı (1/s). `altitude` yok sayılır: bu model yalnız zamanlamadır."""
         r = float(distance)
-        if r < self.min_range:
+        # Görüş mesafesi tanım gereği kontrastın kaybolduğu yerdir; sönüm
+        # kuyruğu onun ötesinde sıfırlanmazsa kamera objeyi seyir sırasında
+        # onlarca metreden "görür".
+        if r < self.min_range or r > self.visibility:
             return 0.0
         psi = abs(math.remainder(float(bearing), 2.0 * math.pi))
         if psi > self.half_fov:
@@ -99,7 +104,9 @@ class DetectionModel:
         bearing_gain = 0.5 * (1.0 + math.cos(math.pi * psi / self.half_fov))
         return float(self.rate_max * math.exp(-r / self.visibility) * bearing_gain)
 
-    def probability(self, distance: float, bearing: float, dt: float) -> float:
+    def probability(
+        self, distance: float, bearing: float, dt: float, altitude: float | None = None
+    ) -> float:
         """Bir `dt` adımında tespit olasılığı; Δt'den bağımsız orandan."""
         lam = self.rate(distance, bearing)
         if lam <= 0.0 or dt <= 0.0:
@@ -181,7 +188,15 @@ class DetectionTracker:
         self.held = 0.0
         self.last_rate = 0.0
 
-    def step(self, t: float, dt: float, distance: float, bearing: float, rng) -> bool:
+    def step(
+        self,
+        t: float,
+        dt: float,
+        distance: float,
+        bearing: float,
+        rng,
+        altitude: float | None = None,
+    ) -> bool:
         """Bir adım ilerletir; `confirmed` döner.
 
         `rng` çağıran tarafından verilir (SIM_SPEC 2.3: her rastgelelik
@@ -197,7 +212,7 @@ class DetectionTracker:
         her karede görmek zorunda değildir, görüş alanında tutmak
         zorundadır.
         """
-        rate = self.model.rate(distance, bearing)
+        rate = self.model.rate(distance, bearing, altitude)
         self.last_rate = rate
         if rate <= 0.0:
             # Hedef görüş alanından çıktı: onay sayacı sıfırlanır.
@@ -205,7 +220,9 @@ class DetectionTracker:
             self.held = 0.0
             return self.confirmed
 
-        if not self.detected and rng.random() < self.model.probability(distance, bearing, dt):
+        if not self.detected and rng.random() < self.model.probability(
+            distance, bearing, dt, altitude
+        ):
             self.detected = True
             self.first_detection_t = float(t)
 
@@ -215,3 +232,44 @@ class DetectionTracker:
                 self.confirmed = True
                 self.confirm_t = float(t)
         return self.confirmed
+
+
+@dataclass
+class ObjectCamera:
+    """Kamera ve dedektör: objeyi aracın **gerçek** duruşundan görür.
+
+    Tespit eskiden güdümün içinde, kestirilen konumdan ve aranan karenin
+    merkezinden hesaplanıyordu. İki sonucu vardı: sapmış bir filtre
+    objenin üstünden hiç geçmediği hâlde tespit puanı alıyordu ve araç
+    objenin **olmadığı** karede de "tespit" yapıp aramayı erken
+    bitiriyordu (karar 414). Artık öteki sensörler gibi gerçeği burası
+    görür, güdüm yalnız veri yolundaki sonucu okur (T16).
+
+    Yayınlanan ölçüm: `<ad>.object` (0/1, onaylandıktan sonra 1 kalır).
+
+    Args:
+        model: `DetectionModel` ya da `OpticalDetectionModel`.
+        target: Objenin NED konumu (m); z = dip derinliği.
+
+    shortcut: görüş konisi yatay araç varsayar, yalpa ve yunuslama
+    katılmaz. Kamera görüntüsü render edildiğinde yükseltilmeli.
+    """
+
+    model: object
+    target: np.ndarray
+    name: str = "camera"
+    rate_hz: float = 10.0
+    tracker: DetectionTracker = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.target = np.asarray(self.target, dtype=float).reshape(3)
+        self.reset()
+
+    def reset(self) -> None:
+        self.tracker = DetectionTracker(self.model)
+
+    def sample(self, t: float, truth, vehicle, env, rng) -> list[Measurement]:
+        distance, bearing = relative_geometry(truth.p_n, float(truth.euler[2]), self.target)
+        altitude = float(self.target[2] - truth.p_n[2])
+        found = self.tracker.step(t, 1.0 / self.rate_hz, distance, bearing, rng, altitude)
+        return [Measurement(f"{self.name}.object", t, [float(found)], sigma=[0.0])]

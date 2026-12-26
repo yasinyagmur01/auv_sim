@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import heapq
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -331,6 +331,7 @@ def run_closed_loop(
     health: HealthPolicy | None = None,
     record_truth: bool = True,
     plant: Sequence = (),
+    stop: Callable[[], bool] | None = None,
 ) -> ClosedLoopResult:
     """İki oranlı kapalı döngü koşusu.
 
@@ -353,6 +354,8 @@ def run_closed_loop(
         record_truth: Kontrol anlarında gerçek durumu `truth.*` kanallarına
             yaz. Kestirim metrikleri (RMSE, NEES) bunu kullanır. Otonomi
             yığını bu kanalları **görmez**; yalnızca sonuçta bulunurlar.
+        stop: Doğru döndüğünde koşu `duration` dolmadan biter (görev
+            tamamlandı). Kontrol periyodu başına bir kez sorulur.
 
     Returns:
         `ClosedLoopResult`.
@@ -524,7 +527,7 @@ def run_closed_loop(
             record_continuous(t, st)
 
         # 5. sağlık
-        if check_health(t, st):
+        if check_health(t, st) or (stop is not None and k % n_sub == 0 and stop()):
             stopped = True
             break
 

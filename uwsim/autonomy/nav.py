@@ -39,42 +39,49 @@ from uwsim.sensors.magnetometer import field_ned
 REJECT_CHANNELS = ("depth", "dvl", "mag", "gnss", "zupt", "model", "buoy")
 
 
-def velocity_from_thrust(vehicle, f, max_speed: float = 3.0) -> np.ndarray:
-    """İtkiden **kararlı hâl** gövde hızı: `τ = d_lin·u + d_quad·u|u|`.
+#: İtki modelinin dikey hızda taşıdığı σ (m/s): fiilen bilgi yok.
+MODEL_HEAVE_SIGMA = 10.0
+#: Bu σ'nın (m) altındaki GPS ölçümü sabitlenmiş RTK sayılır; yakınsamamış
+#: çözüm metre mertebesindedir.
+RTK_SIGMA = 0.1
+
+
+class ThrustVelocityModel:
+    """İtkiden ve dönüş hızından aracın **suya göre** hızı (gövde ekseni).
 
     Hız kaynağı kesildiğinde elde kalan tek şey aracın kendi modelidir.
-    İtki biliniyorsa (dağıtıcı onu zaten hesapladı) ve sönüm katsayıları
-    ölçülmüşse, kararlı hâlde kuvvet dengesi hızı verir. Eksen başına
+    İtki dağıtıcıdan, dönüş hızı `r` jiroskoptan bilinir:
 
-        b·u² + a·u − τ = 0   →   u = (−a + √(a² + 4b|τ|)) / (2b) · sgn(τ)
+        m_x·u̇ = τ_x + m_y·v·r − d(u)        d(u) = a·u + b·u|u|
+        m_y·v̇ = τ_y − m_x·u·r − d(v)
 
-    **Bu bir ölçüm değil, bir varsayımdır ve üç yerden yanlıştır:**
+    `u·r` terimi dönüşte dışa savrulmadır. Kararlı hâl modeli bunu ve
+    ataleti bilmiyordu; hatası ileri 0,15, yanal 0,09 m/s'ydi, bu modelde
+    0,035 ve 0,022 m/s (karar 421). Dikey eksen üretilmez (`MODEL_HEAVE_SIGMA`).
 
-    1. **Suya göredir, yere göre değil.** Akıntı varsa doğrudan hataya
-       döner: 0.3 m/s akıntı 10 dakikada 180 m. Bu yüzden σ'sı akıntı
-       beklentisini kapsayacak kadar büyük verilmeli.
-    2. **Kararlı hâl varsayar.** İvmelenme ve yavaşlama anlarında
-       (ek kütle yüzünden saniyeler sürer) hız bundan düşüktür.
-    3. **İtki eğrisi ve sönüm katsayıları yer tutucu.** Ölçülene kadar
-       büyüklüğü güvenilmez (`docs/DONANIM_HAZIRLIK.md` A4, B3).
-
-    O yüzden birincil yardımın **yerine** değil, yalnızca o kilidini
-    kaybettiğinde devreye girer ve geniş bir σ ile girer.
+    **Bu bir ölçüm değil, bir varsayımdır.** Akıntıyı görmez, itki eğrisi
+    ve sönüm katsayıları ölçülene kadar büyüklüğü güvenilmezdir
+    (`docs/DONANIM_HAZIRLIK.md` A4, B3). `scale` bu yanlışı temsil eder:
+    1,15 "araç gerçekte olduğundan %15 hızlı sanılıyor" demektir.
     """
-    tau = np.asarray(vehicle.b_thr, dtype=float) @ np.asarray(f, dtype=float)
-    a = np.asarray(vehicle.d_lin, dtype=float)[:3]
-    b = np.asarray(vehicle.d_quad, dtype=float)[:3]
-    out = np.zeros(3)
-    for i in range(3):
-        t = float(tau[i])
-        if b[i] > 0.0:
-            u = (-a[i] + np.sqrt(max(0.0, a[i] ** 2 + 4.0 * b[i] * abs(t)))) / (2.0 * b[i])
-        elif a[i] > 0.0:
-            u = abs(t) / a[i]
-        else:
-            u = 0.0
-        out[i] = float(np.sign(t) * min(u, max_speed))
-    return out
+
+    def __init__(self, vehicle, scale: float = 1.0):
+        self.b_thr = np.asarray(vehicle.b_thr, dtype=float)[:2]
+        self.mass = np.diag(np.asarray(vehicle.m_total, dtype=float))[:2]
+        self.d_lin = np.asarray(vehicle.d_lin, dtype=float)[:2]
+        self.d_quad = np.asarray(vehicle.d_quad, dtype=float)[:2]
+        self.scale = float(scale)
+        self.v = np.zeros(2)
+
+    def step(self, f, yaw_rate: float, dt: float) -> np.ndarray:
+        u, v = self.v
+        mx, my = self.mass
+        turn = float(yaw_rate) * np.array([my * v, -mx * u])
+        drag = (self.d_lin + self.d_quad * np.abs(self.v)) * self.v
+        force = self.b_thr @ np.asarray(f, dtype=float) + turn - drag
+        # Uzun bir boşluktan sonra açık Euler adımı taşmasın.
+        self.v = self.v + min(dt, 0.1) * force / self.mass
+        return np.array([*(self.scale * self.v), 0.0])
 
 
 class EskfEstimator:
@@ -161,6 +168,8 @@ class EskfEstimator:
         self.model_velocity = model_velocity
         self.model_velocity_sigma = float(model_velocity_sigma)
         self._last_accepted: dict[str, float] = {}
+        self._last_altitude: tuple[float, float, float] | None = None
+        self._last_model_t = 0.0
         self.n_inflated: dict[str, int] = {}
         self.n_model_used = 0
 
@@ -172,6 +181,8 @@ class EskfEstimator:
         self.imu_skipped = 0
         self.imu_used = 0
         self._last_accepted = {}
+        self._last_altitude = None
+        self._last_model_t = 0.0
         self.n_inflated = {}
         self.n_model_used = 0
 
@@ -237,7 +248,14 @@ class EskfEstimator:
         if depth is not None:
             sigma = float(np.atleast_1d(depth.sigma)[0]) if depth.sigma is not None else 0.01
             sigma = float(self._sigma("depth", sigma)[0])
-            self.filter.update_depth(float(np.atleast_1d(depth.value)[0]), max(sigma, 1e-6))
+            # Basınç sensörü mutlaktır ve hiç susmaz; kapıda kilitlenirse araç
+            # yüzeydeyken kendini dipte sanır (karar 416).
+            self._reacquire(t, "depth", [2], self.reacquire_rate)
+            self._note(
+                t,
+                "depth",
+                self.filter.update_depth(float(np.atleast_1d(depth.value)[0]), max(sigma, 1e-6)),
+            )
 
         dvl = self._fresh(bus, self.dvl_channel)
         if dvl is not None:
@@ -265,14 +283,20 @@ class EskfEstimator:
         #   Yalnız biri varken akıntı **gözlenemez**.
         estimates_current = bool(getattr(self.filter.config, "estimate_current", False))
         if self.model_velocity is not None and (dvl is None or estimates_current):
-            predicted = self.model_velocity()
+            period = max(float(t) - self._last_model_t, 1e-6)
+            self._last_model_t = float(t)
+            yaw_rate = 0.0 if gyro is None else float(gyro.value[2] - self.filter.nominal.b_g[2])
+            predicted = self.model_velocity(yaw_rate, period)
             if predicted is not None:
                 self._note(
                     t,
                     "model",
                     self.filter.update_water_velocity(
                         np.asarray(predicted, dtype=float),
-                        np.full(3, self.model_velocity_sigma),
+                        # Dikey eksen bilgisiz bırakılır: orada itki hareketi
+                        # değil net kaldırmayı dengeler, yani model duran
+                        # araca hız atar. Dikeyi basınç sensörü zaten ölçer.
+                        np.array([self.model_velocity_sigma] * 2 + [MODEL_HEAVE_SIGMA]),
                         name="model",
                     ),
                 )
@@ -319,7 +343,16 @@ class EskfEstimator:
             # dakikalar sürer ve kapı tam o yüzden sıfırlama ölçümünü
             # atıyordu (ölçüldü: %83 red). Boşluk burada da şişirilir.
             self._reacquire(t, "gnss", [0, 1], self.reacquire_rate)
-            self._note(t, "gnss", self.filter.update_gnss(gnss.value, np.maximum(sigma, 1e-6)))
+            sigma = np.maximum(sigma, 1e-6)
+            report = self.filter.update_gnss(gnss.value, sigma)
+            if not report.accepted and float(np.max(sigma)) <= RTK_SIGMA:
+                # Sabitlenmiş RTK ile kestirim çelişiyorsa yanılan kestirimdir:
+                # fark kadar belirsizlik açılır ve ölçüm yeniden verilir (karar 423).
+                # shortcut: tek yanlış RTK çözümüne de inanılır; saha kaydı
+                # yanlış sabitlenme gösterirse ardışık iki tutarlı fix istenmeli.
+                self.filter.inflate([0, 1], float(np.linalg.norm(report.innovation)))
+                report = self.filter.update_gnss(gnss.value, sigma)
+            self._note(t, "gnss", report)
 
         return self._estimate(t, bus)
 
@@ -382,6 +415,12 @@ class EskfEstimator:
                     if self.tilt_correct_altitude
                     else slant
                 )
+                self._last_altitude = (float(t), est.altitude, est.z)
+            elif self._last_altitude is not None and t - self._last_altitude[0] <= self.max_age:
+                # Tek kayıp yankı irtifa halkasını susturmasın: son okuma
+                # derinlik farkıyla taşınır, `max_age` dolunca `None` olur.
+                _, altitude, z = self._last_altitude
+                est.altitude = altitude - (est.z - z)
         return est
 
     # --- raporlama ---------------------------------------------------------

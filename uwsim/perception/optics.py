@@ -301,14 +301,8 @@ class CameraSpec:
             Jetson ölçümlerinin yapıldığı çözünürlük.
         tilt: Kameranın dikeyden öne eğimi (rad). 0 = tam aşağı.
         altitude: Kameranın dipten **nominal** yüksekliği (m).
-            `OpticalDetectionModel` bunu kullanır çünkü görev güdümü
-            tespit modeline irtifa geçirmiyor (`uwsim/mission/autonomy.py`
-            yalnız yatay mesafe ve kerteriz veriyor).
-
-            shortcut: gerçek irtifa yerine nominal değer. Görev
-            profilindeki `search_altitude` ile aynı tutulmalı; farklı
-            olursa tespit menzili yanlış ölçeklenir. Güdüm tespit
-            modeline irtifa geçirmeye başlayınca bu alan kaldırılmalı.
+            Yalnız çağıran gerçek irtifayı vermediğinde kullanılır
+            (tasarım taraması, rapor); görev koşusu gerçeği geçirir.
         n50_cycles: %50 tespit olasılığı için hedefteki çevrim sayısı.
             Varsayılan 8.0 **CNN** içindir: MS-COCO "küçük obje" eşiği
             32x32 piksel, uzaktan algılama taramaları 8-32 piksel
@@ -570,9 +564,8 @@ class OpticalDetectionModel:
     verilebilir ve `DetectionTracker` değişmeden çalışır. Eski model
     silinmedi: kıyaslanabilirlik için duruyor (karar 403).
 
-    Arayüzün dayattığı sınır: güdüm yalnız **yatay** mesafe ve kerteriz
-    geçiriyor. Eğik menzil ve bakış açısı bu yüzden `camera.altitude`
-    nominalinden türetiliyor::
+    Görev koşusunda `ObjectCamera` gerçek irtifayı geçirir; `altitude`
+    verilmezse `camera.altitude` nominali kullanılır (tasarım taraması)::
 
         R = hypot(yatay_mesafe, irtifa)
         grazing = atan2(irtifa, yatay_mesafe)
@@ -615,7 +608,7 @@ class OpticalDetectionModel:
         """Yatay dalgıç görüş mesafesi (m) -- kıyas için."""
         return self.water.visibility
 
-    def geometry(self, distance: float) -> tuple[float, float]:
+    def geometry(self, distance: float, altitude: float | None = None) -> tuple[float, float]:
         """Yatay mesafeden `(eğik menzil, bakış açısı)`.
 
         Bakış açısı dip düzlemine göredir (`grazing`): tam tepede
@@ -623,13 +616,15 @@ class OpticalDetectionModel:
         geometriyi değil; o yüzden burada tilt yok -- tilt
         `in_field_of_view` içinde işe karışır.
         """
-        h = float(self.camera.altitude)
+        h = max(0.0, float(self.camera.altitude if altitude is None else altitude))
         d = max(0.0, float(distance))
         slant = math.hypot(d, h)
         grazing = math.atan2(h, d)
         return slant, grazing
 
-    def in_field_of_view(self, distance: float, bearing: float) -> bool:
+    def in_field_of_view(
+        self, distance: float, bearing: float, altitude: float | None = None
+    ) -> bool:
         """Obje kameranın konisi içinde mi.
 
         İki kapı: (1) gövdeye göre kerteriz yarım FOV içinde,
@@ -642,13 +637,15 @@ class OpticalDetectionModel:
         psi = abs(math.remainder(float(bearing), 2.0 * math.pi))
         if psi > self.camera.half_fov:
             return False
-        _, grazing = self.geometry(distance)
+        _, grazing = self.geometry(distance, altitude)
         # Koninin ekseni dikeyden `tilt` kadar öne yatık; eksenle obje
         # arasındaki açı = |(pi/2 - grazing) - tilt|.
         off_axis = abs((math.pi / 2.0 - grazing) - float(self.camera.tilt))
         return off_axis <= self.camera.half_fov
 
-    def frame_probability(self, distance: float, bearing: float) -> float:
+    def frame_probability(
+        self, distance: float, bearing: float, altitude: float | None = None
+    ) -> float:
         """Bir **bağımsız** denemede tespit olasılığı.
 
         `P = P_cozunurluk * P_kontrast`, ikisi de TTP geçiş işlevinden.
@@ -657,9 +654,9 @@ class OpticalDetectionModel:
         soluk bir objenin kenarı da bulanıklaşır -- yani bu çarpım
         iyimser değil, **karamsar** taraftadır.
         """
-        if not self.in_field_of_view(distance, bearing):
+        if not self.in_field_of_view(distance, bearing, altitude):
             return 0.0
-        slant, grazing = self.geometry(distance)
+        slant, grazing = self.geometry(distance, altitude)
         if slant < self.min_range:
             return 0.0
         n = cycles_on_target(slant, grazing, self.target, self.camera)
@@ -668,7 +665,7 @@ class OpticalDetectionModel:
         p_contrast = transfer_probability(contrast / self.camera.contrast_th)
         return float(min(0.999, p_size * p_contrast))
 
-    def rate(self, distance: float, bearing: float) -> float:
+    def rate(self, distance: float, bearing: float, altitude: float | None = None) -> float:
         """Anlık tespit oranı (1/s). `DetectionModel.rate` ile aynı sözleşme.
 
         `lambda = independent_hz * (-ln(1 - P_kare))`. Bu dönüşüm,
@@ -679,14 +676,16 @@ class OpticalDetectionModel:
         `independent_hz * 6.9` olur; yani "anında tespit" yok, en iyi
         halde 2 Hz'de beklenen süre 0.07 s.
         """
-        p = self.frame_probability(distance, bearing)
+        p = self.frame_probability(distance, bearing, altitude)
         if p <= 0.0:
             return 0.0
         return float(self.camera.independent_hz * -math.log1p(-p))
 
-    def probability(self, distance: float, bearing: float, dt: float) -> float:
+    def probability(
+        self, distance: float, bearing: float, dt: float, altitude: float | None = None
+    ) -> float:
         """Bir `dt` adımında tespit olasılığı; Δt'den bağımsız orandan."""
-        lam = self.rate(distance, bearing)
+        lam = self.rate(distance, bearing, altitude)
         if lam <= 0.0 or dt <= 0.0:
             return 0.0
         return float(-math.expm1(-lam * float(dt)))

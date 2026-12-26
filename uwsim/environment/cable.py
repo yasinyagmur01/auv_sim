@@ -165,32 +165,36 @@ def _chain_from_tension(
     w = params.submerged_weight_per_length * seg
     drag_coef = 0.5 * params.rho * params.cd_normal * params.area_per_length * seg
 
-    nodes = np.empty((n + 1, 3), dtype=float)
-    nodes[0] = anchor
-    tension = np.asarray(t0, dtype=float).reshape(3).copy()
-    for i in range(n):
-        norm = float(np.linalg.norm(tension))
+    # Sade sayılarla yazıldı: 3 bileşenli numpy vektörleri bu döngüde
+    # şamandıralı görev koşusunun %28'ini harcıyordu.
+    x, y, z = (float(c) for c in anchor)
+    tx, ty, tz = (float(c) for c in t0)
+    cx, cy, cz = (float(c) for c in current)
+    flows = bool(cx or cy or cz)
+    nodes = [(x, y, z)]
+    for _ in range(n):
+        norm = math.sqrt(tx * tx + ty * ty + tz * tz)
         if norm < 1e-12:
             # Gerilimi sıfır olan bir eleman yön taşımaz; bu, çözümün
             # fiziksel olmadığı anlamına gelir (kablo gevşek). Yön
             # uydurmak yerine aşağı bakan bir birim seçilir ve artık
             # büyük kalır, böylece çözücü bu bölgeden kaçar.
-            direction = np.array([0.0, 0.0, 1.0])
+            dx, dy, dz = 0.0, 0.0, 1.0
         else:
-            direction = tension / norm
-        nodes[i + 1] = nodes[i] + seg * direction
+            dx, dy, dz = tx / norm, ty / norm, tz / norm
+        x, y, z = x + seg * dx, y + seg * dy, z + seg * dz
+        nodes.append((x, y, z))
 
         # Elemana etkiyen dış kuvvet: batmış ağırlık (+z aşağı) ve
         # akıntı sürüklemesi. Sürükleme yalnızca **dik** bileşene
         # uygulanır: teğetsel sürükleme silindirde ~%2 ve ihmal edildi.
-        force = np.array([0.0, 0.0, w])
-        if current.any():
-            v_normal = current - direction * float(np.dot(current, direction))
-            speed = float(np.linalg.norm(v_normal))
-            if speed > 0.0:
-                force = force + drag_coef * speed * v_normal
-        tension = tension - force
-    return nodes, tension
+        tz -= w
+        if flows:
+            along = cx * dx + cy * dy + cz * dz
+            vx, vy, vz = cx - dx * along, cy - dy * along, cz - dz * along
+            k = drag_coef * math.sqrt(vx * vx + vy * vy + vz * vz)
+            tx, ty, tz = tx - k * vx, ty - k * vy, tz - k * vz
+    return np.array(nodes), np.array([tx, ty, tz])
 
 
 def solve_static(

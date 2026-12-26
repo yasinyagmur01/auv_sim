@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>AUV 2027 ekip istekleri</title>
+<meta name="claude:search" content="Su altı aracı simülasyonu için mekanik ve elektrik ekiplerinden istenen ölçümlerin kısa, öncelik sıralı listesi. Ekip başına bir sayfa; yazdırılıp elle doldurulabilir form, ölçüm istek listesi.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#16191c);--ink:light-dark(#0c0d0f,#eef1f3);--soft:light-dark(#d5dbe0,#2b3137);--red:light-dark(#d81e12,#ff5a4d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Inter,"Segoe UI",system-ui,sans-serif}
+section{max-width:980px;margin:0 auto;padding:36px 20px 44px}
+section+section{border-top:10px solid var(--soft)}
+h1{font-size:clamp(32px,5vw,46px);line-height:1.05;margin:0 0 6px;letter-spacing:-.02em}
+p{margin:0 0 18px;max-width:62ch}
+h2{font-size:18px;margin:22px 0 0;padding:7px 12px;background:var(--soft)}
+h2.ilk{background:var(--red);color:light-dark(#fff,#16191c)}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+td{vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--soft)}
+td:nth-child(1){width:31%;font-weight:650}
+td:nth-child(3){width:27%;border-left:1px solid var(--soft)}
+footer{margin-top:18px;display:flex;flex-wrap:wrap;gap:8px 36px}
+@media(max-width:600px){td{display:block;width:auto!important;border:0;padding:2px 12px}td:first-child{padding-top:12px}td:last-child{border:0;border-bottom:1px solid var(--soft);min-height:34px;margin-bottom:4px}}
+@page{size:A4;margin:12mm}
+@media print{:root{color-scheme:light}body{font-size:12.5px;-webkit-print-color-adjust:exact;print-color-adjust:exact}section{padding:0}section+section{border:0;break-before:page}h1{font-size:34px}td{padding:9px 10px}}
+</style>
+</head>
+<body>
+<section id="mekanik">
+<h1>Mekanik ekibinden isteklerimiz</h1>
+<p>Sıra önemli. Hepsi aynı anda gerekmez; hazır olanı gönderin. Kesin değilse tahmini yazıp yanına “tahmin” deyin.</p>
+<h2 class="ilk">Önce bunlar</h2>
+<table>
+<tr><td>1. Suda net kaldırma</td><td>Araç görev hâlinde, tamamen su altında asılıp tartılır. Yüzüyorsa batana kadar bilinen ağırlık eklenir. Hedef hata ±50 g.</td><td></td></tr>
+<tr><td>2. Toplam kütle</td><td>Havada, pil ve bütün elektronik takılı (kg).</td><td></td></tr>
+<tr><td>3. CAD dosyası</td><td>STEP. İticiler, kameralar ve sensörler yerinde olsun.</td><td></td></tr>
+<tr><td>4. Ağırlık ve kaldırma merkezi</td><td>CAD’den x, y, z (cm). Hangi noktadan ölçüldüğünü yazın.</td><td></td></tr>
+</table>
+<h2>Sonra bunlar</h2>
+<table>
+<tr><td>5. İticilerin yeri ve yönü</td><td>CAD’de tamsa ayrıca gerekmez.</td><td></td></tr>
+<tr><td>6. Atalet</td><td>CAD’den Ixx, Iyy, Izz (kg·m²).</td><td></td></tr>
+<tr><td>7. Su direnci</td><td>Önden, yandan ve üstten görünen alan (m²). CFD yapıldıysa sonucu.</td><td></td></tr>
+<tr><td>8. Kamera ve fener yeri</td><td>Kamera kaç derece eğilebilir, fener kameradan en çok kaç cm uzağa konabilir?</td><td></td></tr>
+</table>
+<footer><span>Sorumlu: ______________________</span><span>Tarih: ______________</span></footer>
+</section>
+<section id="elektrik">
+<h1>Elektrik ekibinden isteklerimiz</h1>
+<p>Sıra önemli. Hepsi aynı anda gerekmez; hazır olanı gönderin. Ölçüm yoksa ürünün modelini yazmanız başlangıç için yeter.</p>
+<h2 class="ilk">Önce bunlar</h2>
+<table>
+<tr><td>1. Pusula sapması</td><td>Araç suda sabitken iticiler tek tek %25, %50 ve %75 güçte çalıştırılır; pusula kaydı alınır.</td><td></td></tr>
+<tr><td>2. IMU kaydı</td><td>Araç ısınmış, hareketsiz, iticiler kapalı. 2 saat ham jiroskop ve ivmeölçer kaydı.</td><td></td></tr>
+<tr><td>3. İtici ve ESC</td><td>Marka ve model. PWM’e göre itki (N) ve akım (A), üç ayrı pil voltajında. Üretici tablosu da olur.</td><td></td></tr>
+<tr><td>4. Derinlik sensörü</td><td>Havada 10 dk kayıt. Sonra cetvelle ölçülmüş iki derinlikte birer dakika.</td><td></td></tr>
+</table>
+<h2>Sonra bunlar</h2>
+<table>
+<tr><td>5. Batarya</td><td>Hücre sayısı, kapasite (Ah), iç direnç (mΩ).</td><td></td></tr>
+<tr><td>6. Sensör listesi</td><td>Model, bağlantı türü, saniyede kaç veri, bilinen gecikme (ms).</td><td></td></tr>
+<tr><td>7. Fener</td><td>Model, lümen, ışık açısı, çektiği güç (W).</td><td></td></tr>
+<tr><td>8. Elektronik tüketimi</td><td>İticiler kapalıyken toplam güç (W).</td><td></td></tr>
+</table>
+<footer><span>Sorumlu: ______________________</span><span>Tarih: ______________</span></footer>
+</section>
+</body>
+</html>

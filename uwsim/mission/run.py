@@ -28,7 +28,7 @@ import numpy as np
 from uwsim.autonomy.allocation import ThrusterLimits
 from uwsim.autonomy.control import ControllerConfig, VehicleController
 from uwsim.autonomy.eskf import NominalState
-from uwsim.autonomy.nav import EskfEstimator, eskf_config_from_sensors, velocity_from_thrust
+from uwsim.autonomy.nav import EskfEstimator, ThrustVelocityModel, eskf_config_from_sensors
 from uwsim.autonomy.stack import ControlAutonomy
 from uwsim.core.scheduler import ClosedLoopResult, build_closed_loop, run_closed_loop
 from uwsim.core.state import State
@@ -56,7 +56,9 @@ class MissionSetup:
     koşuları paralel yürüyor.
 
     Attributes:
-        duration: Görev bütçesi (s). Şartname 10 dakika veriyor.
+        duration: Görev bütçesi (s). Şartname 10 dakika veriyor. Koşu,
+            araç son yüzeye çıkışını yapınca daha erken biter
+            (`MissionGuidance.finished`).
         control_hz: Kontrol periyodu. `1/control_hz`, `dt`'nin tam katı
             olmalı (`run_closed_loop` bunu denetliyor).
         seed: Sensör gürültüsü ve tespit vekilinin tohumu.
@@ -77,6 +79,8 @@ class MissionSetup:
             gerekçe değişti: karar 214 **ölçtü** ki yüzeyde GPS en kötü
             yatay hatayı 0.578 m'den 1.572 m'ye çıkarıyor. Varsayılanı
             kapalı tutan şey artık bir eksiklik değil, bir ölçüm.
+            Açmak **araca takılı GPS** seçeneğidir: görev planına iki
+            konum durağı eklenir (`default_plan(gnss_stops=True)`).
     """
 
     vehicle: str = DEFAULT_VEHICLE
@@ -99,6 +103,8 @@ class MissionSetup:
     #: varsayımı ölçüm yerine koymaktır ve bilerek yapılmalı.
     model_velocity: bool = False
     model_velocity_sigma: float = 0.15
+    #: Modelin hızı kaç kat yanlış bildiği (sönüm katsayısı hatası).
+    model_speed_scale: float = 1.0
     #: Yüzey şamandırasının konum düzeltmesi filtreye bağlansın mı.
     #: Sensör dosyasında bir `buoy` bloğu **yoksa** bu bayrağın hiçbir
     #: etkisi olmaz: kanal zaten yoktur. Varsayılan **evet**, çünkü
@@ -110,6 +116,12 @@ class MissionSetup:
     #: sistematik olarak yanlıştır (`Eskf.update_water_velocity`).
     #: Varsayılan kapalı: eski ölçümler 15 durumlu yola ait.
     estimate_current: bool = False
+    #: Kameranın tespit modeli. Varsayılan, irtifayı görmeyen zamanlama
+    #: vekilidir; `OpticalDetectionModel` verilirse tespit gerçek irtifa ve
+    #: suyun bulanıklığına bağlanır. `None` = kamera yok.
+    detection: Any = dataclasses.field(default_factory=DetectionModel)
+    #: Objenin kare merkezine göre yeri (m).
+    object_offset: tuple[float, float] = (0.0, 0.0)
     profile: MissionProfile = dataclasses.field(default_factory=MissionProfile)
     overrides: Mapping[str, float] = dataclasses.field(default_factory=dict)
     extra_sources: Sequence[Any] = ()
@@ -335,9 +347,14 @@ def run_mission(setup: MissionSetup | None = None, **kwargs) -> MissionRun:
     guidance = MissionGuidance(
         geometry,
         setup.profile,
-        detection=DetectionModel(),
+        detection=setup.detection,
         seed=setup.seed,
+        object_offset=setup.object_offset,
+        gnss=setup.gnss,
     )
+    camera = guidance.camera()
+    if camera is not None:
+        sensors.append(camera)
 
     sim, hold = build_closed_loop(
         vehicle,
@@ -363,9 +380,11 @@ def run_mission(setup: MissionSetup | None = None, **kwargs) -> MissionRun:
         # Okunan `last_allocation` bir kontrol periyodu eskidir (ZOH ile
         # aynı mantık) ve bu doğru olandır: o anki itki daha komut
         # edilmedi bile.
-        def _model_velocity(_autonomy=autonomy, _vehicle=vehicle):
+        model = ThrustVelocityModel(vehicle, scale=setup.model_speed_scale)
+
+        def _model_velocity(yaw_rate, dt, _autonomy=autonomy):
             alloc = _autonomy.last_allocation
-            return None if alloc is None else velocity_from_thrust(_vehicle, alloc.f)
+            return None if alloc is None else model.step(alloc.f, yaw_rate, dt)
 
         estimator.model_velocity = _model_velocity
 
@@ -385,6 +404,7 @@ def run_mission(setup: MissionSetup | None = None, **kwargs) -> MissionRun:
         state0=state0,
         seed=setup.seed,
         log_interval=setup.log_interval,
+        stop=lambda: guidance.finished,
     )
     card = score_run(result, guidance, duration=setup.duration)
     return MissionRun(result=result, guidance=guidance, card=card, setup=setup)

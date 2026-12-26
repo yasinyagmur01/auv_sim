@@ -18,7 +18,7 @@ kodun geçişi yapmaması mümkündür.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 
 
@@ -28,6 +28,8 @@ class Phase(str, Enum):
     PREP = "hazirlik"
     DIVE_1 = "dalis_1"
     TRANSIT_1 = "seyir_1"
+    FIX_1 = "konum_1"
+    APPROACH_1 = "yaklasma_1"
     SQUARE_1 = "kare_1"
     SURFACE_1 = "yuzey_1"
     DIVE_2 = "dalis_2"
@@ -35,6 +37,8 @@ class Phase(str, Enum):
     SQUARE_2 = "kare_2"
     SURFACE_2 = "yuzey_2"
     RETURN = "donus"
+    FIX_3 = "konum_3"
+    APPROACH_3 = "yaklasma_3"
     ARRIVAL = "varis_yuzeyi"
     ABORT = "iptal"
 
@@ -82,9 +86,14 @@ class MissionContext:
     altitude: float | None = None
     position: tuple[float, float] | None = None
     surfaced: bool = False
+    #: Yakınsamış (RTK) GPS konumu. Yalnızca konum duraklarında beklenir.
     gnss_fix: bool = False
+    #: Kesintisiz yüzeyde geçen süre (s).
+    surface_time: float = 0.0
     inside_square: bool = False
-    detection_confirmed: bool = False
+    #: Karedeki iş bitti: obje bulundu ya da desen tamamlandı **ve** araç
+    #: karenin ortasında (yüzeye kenardan çıkmak kareyi kaçırır).
+    square_done: bool = False
     leg_finished: bool = False
     at_arrival: bool = False
     #: İptal nedenleri; biri doluysa durum makinesi iptale gider.
@@ -114,6 +123,8 @@ def default_plan(
     surface_timeout: float = 60.0,
     return_timeout: float = 240.0,
     prep_timeout: float = 20.0,
+    fix_wait: float = 17.0,
+    gnss_stops: bool = False,
 ) -> dict[Phase, PhaseSpec]:
     """Şartnamenin görev akışı.
 
@@ -124,14 +135,21 @@ def default_plan(
     Kare fazlarının zaman aşımı puan kaybıdır ama görevi bitirmez: araç
     yüzeye çıkıp sıradaki hedefe gider. Görevi erken bitirmek, kalan
     süreyle çarpılan `SP` puanını da sıfırlar.
+
+    `gnss_stops` **yalnızca araca takılı GPS** içindir (Madde 7.3.1: en
+    çok 5 çıkış, toplam 60 s). Kare 1'den ve varıştan önce birer konum
+    durağı ekler ve Kare 1'deki zorunlu çıkışta da konum bekler: toplam
+    beş çıkış, üç bekleme. `fix_wait` **yüzeye varınca** sayılır; faz başından sayılsa
+    çıkış süresi beklemeyi yer ve konum hiç alınamaz (karar 417).
+    Şamandıralı seçenekte bu duraklar yasaktır.
     """
-    return {
+    plan = {
         Phase.PREP: PhaseSpec(
             timeout=prep_timeout,
             on_timeout=Phase.DIVE_1,
             nominal=Phase.DIVE_1,
-            guard=lambda c: bool(getattr(c, "gnss_fix", False)),
-            description="başlangıç konumu için yüzeyde GPS fix beklenir",
+            guard=lambda c: bool(c.surfaced),
+            description="kalkış noktası bilinir, yüzeyden başlanır",
         ),
         Phase.DIVE_1: PhaseSpec(
             timeout=dive_timeout,
@@ -151,15 +169,15 @@ def default_plan(
             timeout=square_timeout,
             on_timeout=Phase.SURFACE_1,
             nominal=Phase.SURFACE_1,
-            guard=lambda c: bool(c.detection_confirmed),
-            description="Kare 1 içinde tespit",
+            guard=lambda c: bool(c.square_done),
+            description="Kare 1 içinde arama",
         ),
         Phase.SURFACE_1: PhaseSpec(
             timeout=surface_timeout,
             on_timeout=Phase.DIVE_2,
             nominal=Phase.DIVE_2,
-            guard=lambda c: bool(c.surfaced and c.gnss_fix),
-            description="yüzeye çık, konumu GPS ile düzelt",
+            guard=lambda c: bool(c.surfaced),
+            description="Kare 1 içinde yüzeye çık",
         ),
         Phase.DIVE_2: PhaseSpec(
             timeout=dive_timeout,
@@ -179,21 +197,21 @@ def default_plan(
             timeout=square_timeout,
             on_timeout=Phase.SURFACE_2,
             nominal=Phase.SURFACE_2,
-            guard=lambda c: bool(c.detection_confirmed),
-            description="Kare 2 içinde tespit",
+            guard=lambda c: bool(c.square_done),
+            description="Kare 2 içinde arama",
         ),
         Phase.SURFACE_2: PhaseSpec(
             timeout=surface_timeout,
             on_timeout=Phase.RETURN,
             nominal=Phase.RETURN,
-            guard=lambda c: bool(c.surfaced and c.gnss_fix),
-            description="yüzeye çık",
+            guard=lambda c: bool(c.surfaced),
+            description="Kare 2 içinde yüzeye çık",
         ),
         Phase.RETURN: PhaseSpec(
             timeout=return_timeout,
             on_timeout=Phase.ARRIVAL,
             nominal=Phase.ARRIVAL,
-            guard=lambda c: bool(c.at_arrival),
+            guard=lambda c: bool(c.at_arrival or c.leg_finished),
             description="varış noktasına dön",
         ),
         Phase.ARRIVAL: PhaseSpec(
@@ -209,6 +227,39 @@ def default_plan(
             description="iptal -- nihai",
         ),
     }
+    if gnss_stops:
+        wait = PhaseSpec(
+            timeout=surface_timeout,
+            on_timeout=Phase.RETURN,
+            nominal=Phase.RETURN,
+            guard=lambda c: bool(c.gnss_fix) or c.surface_time >= fix_wait,
+            description="yüzeyde GPS konumu al",
+        )
+        plan[Phase.SURFACE_1] = replace(wait, on_timeout=Phase.DIVE_2, nominal=Phase.DIVE_2)
+        plan = _with_gnss_stop(plan, Phase.TRANSIT_1, Phase.FIX_1, Phase.APPROACH_1, wait)
+        plan = _with_gnss_stop(plan, Phase.RETURN, Phase.FIX_3, Phase.APPROACH_3, wait)
+    return plan
+
+
+def _with_gnss_stop(
+    plan: dict[Phase, PhaseSpec], leg: Phase, stop: Phase, approach: Phase, wait: PhaseSpec
+) -> dict[Phase, PhaseSpec]:
+    """`leg` fazını böler: hedeften önce yüzeyde konum al, sonra yaklaş.
+
+    Yaklaşma ayrı bir fazdır: durak `leg`e geri dönseydi zaman aşımı
+    geriye giderdi ve kilitlenmezlik kanıtı düşerdi.
+    """
+    out: dict[Phase, PhaseSpec] = {}
+    for phase, spec in plan.items():
+        if phase is not leg:
+            out[phase] = spec
+            continue
+        out[leg] = replace(
+            spec, on_timeout=stop, nominal=stop, guard=lambda c: bool(c.leg_finished)
+        )
+        out[stop] = replace(wait, on_timeout=approach, nominal=approach)
+        out[approach] = spec
+    return out
 
 
 class DeadlockError(AssertionError):

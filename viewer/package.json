@@ -1,0 +1,9 @@
+{
+  "name": "uwsim-gorsel-ikiz",
+  "private": true,
+  "description": "uwsim koşularını üç boyutlu gösterir. Fizik hesaplamaz.",
+  "scripts": {
+    "build": "esbuild src/main.js --bundle --minify --format=iife --target=es2022 --outfile=ikiz.bundle.js"
+  },
+  "devDependencies": { "esbuild": "0.28.2", "three": "0.188.0" }
+}

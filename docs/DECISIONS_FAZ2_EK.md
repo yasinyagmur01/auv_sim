@@ -230,3 +230,127 @@ Kapsam: `uwsim/perception/` (yeni paket), `uwsim/mission/detection.py`
 
      Tahmin: ~9,5 adam-günü (dökümü aynı belgede). En belirsiz kalem
      Jetson'da EGL/DRM + GLSL ES çevrimi.
+
+---
+
+## Görev gerçekliği düzeltmeleri (2026-12-26)
+
+Ortak sebep: puan, aracın **gerçekten yaptığından** değil, kendi
+sandığından ya da yüzeyde bulunmasından okunuyordu. Bu bölümden önceki
+bütün kampanya puanları bu hataları taşır ve yenileriyle kıyaslanamaz.
+Sınamalar: `tests/test_t53_gorev_gercegi.py`.
+
+414. **Tespit gerçek duruştan yapılır.** Eski kod tespit olasılığını
+     kestirilen konumdan hesaplıyor ve her karede, merkezde bir obje
+     varsayıyordu: sapmış filtre boş suda tespit yapıp puan alıyordu.
+     Artık `ObjectCamera` bir sensördür; gerçek konum, yönelim ve
+     irtifadan görür, otonomi yalnız `camera.object` kanalını okur
+     (T16). Objenin yeri `MissionSetup.object_offset` ile karenin
+     içinde kaydırılabilir. Görüş mesafesinin ötesinde oran sıfırdır;
+     sönümün kuyruğu objeyi seyirde 25 m'den gösterebiliyordu.
+
+415. **Varış 1 m'ye kadar yaklaşılarak bitirilir** (`ARRIVAL_CAPTURE`).
+     Kabul yarıçapı 4 m'dir, ama yarıçapın kenarında duran araç bütün
+     kestirim hatasını puan kaybına çevirir. Yüzeye çıkarken de hedefin
+     üstünde tutunulur; akıntı çıkış boyunca aracı sürüklüyordu.
+
+416. **Derinlik ölçümü susturulamaz.** Ölçüldü: itki modeli %15 yanlış
+     ve dip 8 m iken araç yüzeyde duruyor, kendini 22 m'de sanıyordu.
+     Zincir: kaçan bir iskandil yankısı irtifa halkasını susturuyor,
+     itki ani zıplıyor, itkiden türeyen dikey hız filtreyi sürüklüyor,
+     NIS kapısı da basınç ölçümünü reddediyordu. Üç önlem alındı:
+
+     | önlem | tek başına en büyük derinlik hatası (25 s) |
+     |---|---|
+     | hiçbiri | 11,89 m |
+     | derinlik için yeniden kilitlenme (karar 201 ailesi) | 0,29 m |
+     | son yankıyı `max_age` boyunca derinlik farkıyla taşıma | 0,07 m |
+     | itki modelinin dikey ekseni bilgisiz (`MODEL_HEAVE_SIGMA`) | 0,01 m |
+
+     Üçü de duruyor, çünkü farklı arızaları kapatıyorlar. Dikey eksenin
+     bilgisiz bırakılması ayrıca doğrudur: orada itki hareketi değil net
+     kaldırmayı dengeler. (Karar 421'in modeli dikey hız hiç üretmez.)
+
+     Gerçek araç için sonucu: basınç sensörünü reddedebilen bir filtre
+     araca konmamalı.
+
+417. **Araca takılı GPS için plana iki konum durağı eklendi**
+     (`default_plan(gnss_stops=True)`): Kare 1'den ve varıştan 20 m önce.
+     Kare 1'deki zorunlu çıkışta da konum beklenir. Toplam beş çıkış, üç
+     bekleme (Madde 7.3.1: en çok 5 çıkış, 60 s). Şamandıralı seçenekte
+     ek çıkış yasak olduğu için varsayılan plan durak içermez.
+
+     İki ölçülmüş hata düzeltildi. (a) Alıcının sıcak başlangıç süresi
+     120 s yer tutucusuydu ve her durakta soğuk başlangıç yaşatıyordu;
+     u-blox kılavuzu (UBX-18010802 R12, §3.16) 4 saat veriyor. (b)
+     Bekleme faz başından 25 s sayılıyordu; 7 m'den çıkış 14 s, RTK 12 s
+     sürdüğü için araç konumu her durakta ~1 s ile kaçırıyordu. Bekleme
+     artık yüzeye varınca sayılır; durak hatayı 1,8 m'den 0,01 m'ye
+     indiriyor.
+
+     **Durakların yeri.** Beş çıkışın üçü zorunlu olduğu için üç bacaktan
+     biri duraksız kalır. Aynı 8 tohum:
+
+     | iki durak | konum beklenen zorunlu çıkış | ortalama puan | varış |
+     |---|---|---|---|
+     | Kare 1 ve Kare 2 öncesi | Kare 2 | 62,5 ± 10,8 | %38 |
+     | **Kare 1 ve varış öncesi** | Kare 1 | 78,8 ± 8,5 | %75 |
+
+     Dönüş bacağı en uzunudur (81 m) ve varış 30 puanla süre puanının ön
+     şartıdır. İlk plan (Kare 2 ve varış öncesi) Kare 1'e düzeltmesiz
+     gidiyor ve 9,7 m'ye varan hatayla giriyordu: o bacakta akıntı daha
+     öğrenilmemiştir.
+
+418. **Puan yüzeyde bulunmaya değil, su altından çıkışa verilir.**
+     "Karelere su yüzeyinden gidilemez" (Madde 7.3.1). Dalamayan araç
+     bütün parkuru yüzeyden gezip 100 puan alıyordu. Yüzey bütçesi de
+     varışta kesilir: bitişten sonraki bekleme ihlal değildir.
+
+419. **Şerit aralığının 1,5 m tabanı kalktı** ve kare araması obje
+     bulununca biter. Taban, 0,4 m irtifada 0,57 m tarayan kamera için
+     karenin çoğunu taranmamış bırakıyordu (`docs/VALIDATION_FAZ2_EK.md`
+     §7). Görev bitince koşu da biter (`run_closed_loop(stop=...)`).
+
+420. **Kampanyalar `tools/kampanya.py`de toplandı.** Her koşu bittiği anda
+     yazılır; kesilen kampanya aynı komutla sürer. Bütün kipler aynı
+     zorlaştırılmış dünyada koşar. Dip derinliği (8 m), akıntı (0,14 m/s)
+     ve model hatası (%15) **varsayımdır**; ölçüm gelince değişmeli.
+
+421. **İtki modeli dönüşü ve ataleti bilir** (`ThrustVelocityModel`).
+     Eski model kararlı hâl varsayıyordu: araç anında hızlanıyor ve
+     dönerken yana kaymıyordu. Sonuç: kamera kilidi geri gelince filtre
+     modelin geçici hatasını akıntı sanıp konumu 2 s'de 2 m itiyor,
+     ardından gerçeğe 0,5 m yakın olan şamandıraya uymuyordu; kare
+     içindeki çıkışlar kaçıyordu. Dönüş hızı jiroskoptan bilindiği için
+     savrulma (`m·u·r`) hesaplanabilir.
+
+     | gerçeğe göre hata (standart sapma, 3 koşu) | ileri | yanal |
+     |---|---|---|
+     | kararlı hâl | 0,15-0,18 m/s | 0,08-0,11 m/s |
+     | dönüş + atalet | 0,033-0,035 m/s | 0,020-0,027 m/s |
+
+     Görevin ilk bacağında (3 kip, 8 koşu) ortalama p95 konum hatası
+     3,0 m'den 2,5 m'ye, Kare 1 çıkışındaki hata 2,4 m'den 1,1 m'ye indi.
+
+     **Denendi, alınmadı:** model hatası ~2 s ilintili olduğu için σ'yı
+     `√(2τ/Δt)` ile büyütmek. Kuramda doğru, ama kamera körken modelin
+     hızı tutma gücünü de zayıflatıyor: GPS kipinde p95 3,5 m'den
+     6,6-10 m'ye çıktı.
+
+422. **Kablo zinciri sade sayılarla hesaplanır.** Şamandıralı koşunun
+     %28'i `_chain_from_tension` içindeki küçük numpy vektörlerine
+     gidiyordu. 60 rastgele ofset çözümünde 26,1 s yerine 3,3 s, sonuç
+     farkı sıfır.
+
+423. **Sabitlenmiş RTK konumu reddedilmez.** Uzun körlükten sonra filtre
+     kendinden fazla emin olabiliyor: hata 2,7 m iken beyanı 0,47 m'ydi,
+     NIS kapısı doğru konumu aykırı sayıp atıyor, araç düzelmeden
+     dalıyordu. σ ≤ 0,1 m olan ölçüm kapıya takılırsa konum belirsizliği
+     fark kadar açılır ve ölçüm yeniden verilir. Yakınsamamış çözümde
+     kapı aynen çalışır. Aynı 8 tohumda ortalama puan 78,8 ± 8,5'ten
+     84,4 ± 8,4'e çıktı; fark bu örnekte gürültünün içinde, kararı
+     taşıyan reddedilmenin kendisidir.
+
+     Sınırı: tek yanlış RTK çözümüne de inanılır (yansımada olur).
+     Simülasyonda yanlış sabitlenme yoktur; araçta ardışık iki tutarlı
+     fix istemek gerekebilir.

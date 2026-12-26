@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from uwsim.autonomy.eskf import IDX_V, Eskf, EskfConfig, NominalState
-from uwsim.autonomy.nav import EskfEstimator, velocity_from_thrust
+from uwsim.autonomy.nav import EskfEstimator, ThrustVelocityModel
 from uwsim.params.loader import load_env, load_vehicle
 
 
@@ -112,27 +112,32 @@ def test_rejections_of_the_model_channel_are_counted_separately():
 # --- model tabanlı hız ----------------------------------------------------
 
 
-def test_velocity_from_thrust_matches_the_closed_form(vehicle):
-    """`τ = a·u + b·u|u|` kapalı çözümüyle birebir."""
+def _settle(vehicle, f, yaw_rate=0.0, seconds=60.0):
+    model = ThrustVelocityModel(vehicle)
+    for _ in range(int(seconds / 0.02)):
+        v = model.step(f, yaw_rate, 0.02)
+    return v
+
+
+def test_the_thrust_model_settles_on_the_closed_form(vehicle):
+    """Düz seyirde kararlı hız `τ = a·u + b·u|u|` çözümüdür, işareti itkininkidir."""
     f = np.zeros(vehicle.n_thrusters)
     f[:4] = 10.0  # dört yatay itici
-    v = velocity_from_thrust(vehicle, f)
-
-    tau = np.asarray(vehicle.b_thr) @ f
-    a = np.asarray(vehicle.d_lin)[:3]
-    b = np.asarray(vehicle.d_quad)[:3]
-    for i in range(3):
-        geri = a[i] * v[i] + b[i] * v[i] * abs(v[i])
-        assert geri == pytest.approx(tau[i], abs=1e-9)
+    v = _settle(vehicle, f)
+    drag = np.asarray(vehicle.d_lin)[0] * v[0] + np.asarray(vehicle.d_quad)[0] * v[0] * abs(v[0])
+    assert drag == pytest.approx((np.asarray(vehicle.b_thr) @ f)[0], rel=1e-6)
+    assert _settle(vehicle, -f)[0] == pytest.approx(-v[0], rel=1e-6)
+    assert np.allclose(_settle(vehicle, np.zeros(vehicle.n_thrusters)), 0.0)
 
 
-def test_velocity_from_thrust_is_sign_correct_and_bounded(vehicle):
+def test_the_thrust_model_knows_inertia_and_the_outward_slip(vehicle):
     f = np.zeros(vehicle.n_thrusters)
-    f[:4] = -10.0
-    assert velocity_from_thrust(vehicle, f)[0] < 0.0
-    assert np.allclose(velocity_from_thrust(vehicle, np.zeros(vehicle.n_thrusters)), 0.0)
-    f[:4] = 1e6
-    assert np.all(np.abs(velocity_from_thrust(vehicle, f, max_speed=3.0)) <= 3.0)
+    f[:4] = 10.0
+    early, late = _settle(vehicle, f, seconds=0.2), _settle(vehicle, f)
+    assert 0.0 < early[0] < 0.5 * late[0], "araç anında hızlanmış sayılıyor"
+    # Sancağa (r > 0) dönen araç iskeleye (v < 0) kayar.
+    assert _settle(vehicle, f, yaw_rate=0.3)[1] < -0.05
+    assert _settle(vehicle, f, yaw_rate=-0.3)[1] > 0.05
 
 
 def test_the_model_is_used_only_when_the_primary_aid_is_silent():
@@ -141,7 +146,7 @@ def test_the_model_is_used_only_when_the_primary_aid_is_silent():
     Eklemek, aynı büyüklüğün birbirine bağımlı iki kestirimini bağımsız
     gözlem saymak olurdu; kovaryans sahte biçimde küçülür ve NEES düşer.
     """
-    est = EskfEstimator(dvl_channel=None, model_velocity=lambda: np.array([0.5, 0.0, 0.0]))
+    est = EskfEstimator(dvl_channel=None, model_velocity=lambda *_: np.array([0.5, 0.0, 0.0]))
     assert est.n_model_used == 0
 
     from uwsim.core.bus import MeasurementBus

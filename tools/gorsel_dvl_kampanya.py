@@ -16,8 +16,8 @@ shortcut: patlamalı kayıp ve model hatası çocuk süreçte yama ile
 giriliyor; `VelocityAid` ve `MissionSetup` bu alanları kazanınca yama
 kaldırılmalı.
 
-`_gps` kiplerinde GPS yalnız filtreye **bağlıdır**: durum makinesi yüzeyde fix
-beklemediği için ilk 300 s'de tek fix gelmiyor, sonuç fiilen ölü hesaptır.
+`_gps` kiplerinde görev planı iki GPS durağı içerir (karar 417). Belgelerdeki
+eski sayılar durak ve derinlik düzeltmesinden (karar 416) öncesine aittir.
 
     python -m tools.gorsel_dvl_kampanya --seeds 10 --workers 18 --json runs/gorsel_dvl/kampanya.json
 """
@@ -90,10 +90,7 @@ def _worker(job) -> dict:
         state["lock"] += int(out[0].valid)
         return out
 
-    original_model = getattr(run_mod, "_ham_model", run_mod.velocity_from_thrust)
-    run_mod._ham_model = original_model
     VelocityAid.sample = sample
-    run_mod.velocity_from_thrust = lambda v, f: MODEL_SCALE * original_model(v, f)
 
     run = run_mod.run_mission(
         run_mod.MissionSetup(
@@ -105,6 +102,7 @@ def _worker(job) -> dict:
             gnss=gps,
             buoy=False,
             model_velocity=model,
+            model_speed_scale=MODEL_SCALE,
             estimate_current=model,
             profile=MissionProfile(cruise_altitude=ALTITUDE, search_altitude=ALTITUDE),
         )

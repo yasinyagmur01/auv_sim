@@ -134,7 +134,7 @@ sensors:
     latency: {value: 0.1, unit: s, source: "YER TUTUCU"}
     ttff: {value: 30.0, unit: s, source: "YER TUTUCU -- soguk fix suresi"}
     warm_ttff: {value: 2.0, unit: s, source: "YER TUTUCU -- sicak fix suresi"}
-    warm_hold: {value: 120.0, unit: s, source: "YER TUTUCU -- sicak baslatma penceresi"}
+    warm_hold: {value: 14400.0, unit: s, source: "u-blox ZED-F9P Integration Manual UBX-18010802 R12, 3.16: hot start = 4 saat ya da daha kisa kapali kalma, efemeris hala gecerli. Alicinin beslemesi ya da V_BCKP kesilmemeli"}
     sigma_white: {value: 1.0, unit: m, source: "YER TUTUCU -- beyaz yatay hata"}
     sigma_corr: {value: 1.5, unit: m, source: "YER TUTUCU -- ilintili yatay hata"}
     tau_corr: {value: 120.0, unit: s, source: "YER TUTUCU -- ilinti zaman sabiti"}

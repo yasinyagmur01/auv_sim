@@ -126,7 +126,7 @@ sensors:
     latency: {value: 0.1, unit: s, source: "YER TUTUCU"}
     ttff: {value: 24.0, unit: s, source: "u-blox ZED-F9P Product Summary UBX-17005151: 'Cold starts 24 s'. ARASTIRMA_FAZ1 4.4"}
     warm_ttff: {value: 2.0, unit: s, source: "ayni kaynak: 'Aided starts 2 s', 'Reacquisition 2 s'. ARASTIRMA_FAZ1 4.4"}
-    warm_hold: {value: 120.0, unit: s, source: "YER TUTUCU -- sicak baslatmanin gecerli kaldigi su alti suresi; datasheet bu pencereyi vermiyor"}
+    warm_hold: {value: 14400.0, unit: s, source: "u-blox ZED-F9P Integration Manual UBX-18010802 R12, 3.16: hot start = 4 saat ya da daha kisa kapali kalma, efemeris hala gecerli. Alicinin beslemesi ya da V_BCKP kesilmemeli"}
     rtk_convergence: {value: 10.0, unit: s, source: "u-blox ZED-F9P: 'Convergence time RTK < 10 sec'. Fix geldigi an konum hala metre mertebesinde. ARASTIRMA_FAZ1 4.4"}
     sigma_white: {value: 0.02, unit: m, source: "u-blox ZED-F9P RTK sabitlenmis: ~0.02 m. ARASTIRMA_FAZ1 4.4"}
     float_sigma: {value: 1.5, unit: m, source: "RTK yakinsamadan once / tek basina cozum: 1.5-2.5 m CEP. ARASTIRMA_FAZ1 4.4"}

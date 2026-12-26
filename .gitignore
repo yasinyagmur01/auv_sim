@@ -15,3 +15,6 @@ runs/
 # Projeyi kuran kişi dosyayı kendi klasörüne koymalı; içeriği kodun
 # çalışması için gerekli değil, yalnızca referanstır.
 2027_*Şartnamesi*.pdf
+
+# Görsel ikiz: yalnızca derlemek için gerekir, çıktısı depoda durur
+node_modules/

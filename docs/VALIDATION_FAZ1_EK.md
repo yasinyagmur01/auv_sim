@@ -132,13 +132,15 @@ Para azimuta harcanmalı, açı çözünürlüğüne değil.
 
 ## 3. Uçtan uca Monte Carlo — 4 m tutuyor mu
 
-<!-- KAMPANYA -->
+Buradaki kampanya düzeltmelerden önceki kodla koşuldu; puanları şişkindi
+(kararlar 414-421) ve bu yüzden aktarılmadı. Güncel sonuç:
+`docs/VALIDATION_GOREV.md`.
 
 ---
 
 ## 4. Duyarlılık sıralaması
 
-<!-- TARAMA -->
+Güncel duyarlılık ölçümü `docs/VALIDATION_GOREV.md`'de.
 
 ---
 

@@ -6,21 +6,20 @@ arayüzünü sunar, böylece kontrol ve dağıtım katmanı görevin varlığın
 bilmeden çalışmaya devam eder. `FixedReference` ile `MissionGuidance`
 arasındaki fark çağıran için görünmez.
 
-Tespit vekili burada çalışır çünkü **görev kararı** ona bakar. Tespitin
-kendisi bir sensör değil (kamera yok), o yüzden sensör katmanında yeri
-yok.
+Tespiti güdüm **yapmaz**: kamera bir sensördür (`ObjectCamera`), gerçeği
+o görür. Güdüm yalnız veri yolundaki sonucu okur (`observe`).
 """
 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
 from uwsim.autonomy.control import ControlReference, StateEstimate
-from uwsim.autonomy.guidance import LosConfig, PathFollower, Waypoint
-from uwsim.mission.detection import DetectionModel, DetectionTracker, relative_geometry
+from uwsim.autonomy.guidance import LosConfig, PathFollower, Waypoint, wrap_pi
+from uwsim.mission.detection import ObjectCamera, relative_geometry
 from uwsim.mission.field import FieldGeometry
 from uwsim.mission.fsm import MissionContext, MissionFsm, Phase, default_plan
 
@@ -31,6 +30,30 @@ from uwsim.mission.scoring import ARRIVAL_RADIUS, SURFACE_DEPTH
 from uwsim.sensors.base import sensor_rng
 
 __all__ = ["ARRIVAL_RADIUS", "SURFACE_DEPTH", "MissionGuidance", "MissionProfile", "square_search"]
+
+#: Varışta nişan alınan yarıçap (m). Puanlayıcının 4 m'si **sınırdır**,
+#: hedef değil: sınırda duran araç, kestirim hatası kadar dışarıda kalır.
+#: Ölçüm (6 tohum, şamandıra + model + akıntı, kalibre pusula): 4 m'de
+#: varış 0/6, 1 m'de 6/6 (karar 415).
+ARRIVAL_CAPTURE = 1.0
+#: Noktada durmuş sayılmak için en büyük uzaklık (m).
+HOLD_RADIUS = 0.4
+#: Son yüzeye çıkıştan sonra koşunun sürdüğü süre (s).
+SETTLE_SECONDS = 5.0
+#: GPS durağının hedefe uzaklığı (m): kalan yolda biriken hata karenin
+#: yarı kenarından (2 m) küçük kalmalı.
+GNSS_STOP_DISTANCE = 20.0
+
+_SQUARE_LEGS = (Phase.TRANSIT_1, Phase.APPROACH_1, Phase.TRANSIT_2)
+_PHASE_SQUARE = {
+    Phase.TRANSIT_1: "kare1",
+    Phase.SQUARE_1: "kare1",
+    Phase.SURFACE_1: "kare1",
+    Phase.TRANSIT_2: "kare2",
+    Phase.APPROACH_1: "kare1",
+    Phase.SQUARE_2: "kare2",
+    Phase.SURFACE_2: "kare2",
+}
 
 
 @dataclass
@@ -85,7 +108,9 @@ def square_search(square, profile: MissionProfile) -> list[Waypoint]:
     """
     center = square.center
     half = square.size / 2.0 - 0.5
-    spacing = max(1.5, profile.lane_spacing)
+    spacing = float(profile.lane_spacing)
+    if spacing <= 0.0:
+        raise ValueError("lane_spacing pozitif olmalı")
     # ceil: istenen aralıktan **geniş** şerit aralığı kapsama boşluğu
     # bırakır. round ile 9 m'ye 3 şerit düşüyordu (aralık 4.5 m > 4.0 m).
     n_lanes = max(2, int(math.ceil(2.0 * half / spacing)) + 1)
@@ -99,6 +124,9 @@ def square_search(square, profile: MissionProfile) -> list[Waypoint]:
     # Madde 7.2.1) desenin merkezden geçmesi gerekiyor.
     if n_lanes % 2 == 0:
         n_lanes += 1
+    # Yakalama yarıçapı şerit aralığını aşarsa yan geçiş anında "varıldı"
+    # sayılır ve şerit atlanır.
+    capture = min(1.0, 2.0 * half / (n_lanes - 1))
     out: list[Waypoint] = []
     index = 0
     for lane in range(n_lanes):
@@ -114,7 +142,7 @@ def square_search(square, profile: MissionProfile) -> list[Waypoint]:
                     y=float(point[1]),
                     **profile.search_vertical(),
                     speed=profile.search_speed,
-                    capture_radius=1.0,
+                    capture_radius=capture,
                     name=f"{square.name}_serit{lane}_{index}",
                 )
             )
@@ -124,15 +152,15 @@ def square_search(square, profile: MissionProfile) -> list[Waypoint]:
 
 @dataclass
 class MissionGuidance:
-    """Görev durum makinesi + yol takibi + tespit vekili.
+    """Görev durum makinesi + yol takibi.
 
     Args:
         field_geometry: Saha.
         profile: Derinlik/hız ayarları.
-        detection: Tespit vekili modeli; `None` ise tespit hiç olmaz ve
-            kare fazları zaman aşımıyla biter (bu da geçerli bir koşudur,
-            puan kaybıyla).
-        seed: Tespit rastgeleliği bu tohumdan türetilir (SIM_SPEC 2.3).
+        detection: Kameranın tespit modeli; `None` ise kamera yoktur ve
+            kareler desen bitince terk edilir (geçerli bir koşu, puan
+            kaybıyla). Modeli güdüm çalıştırmaz, `camera()` sensöre verir.
+        seed: Obje kurası bu tohumdan türetilir (SIM_SPEC 2.3).
         mission_timeout: Toplam görev süresi (s).
         object_square: Tespit objesinin bulunduğu karenin adı. `None`
             ise tohumdan **kurayla** çekilir (Madde 7.2.1: maçta tek
@@ -140,19 +168,27 @@ class MissionGuidance:
             simülasyonun **gerçeğidir**, güdümün girdisi değil: araç
             hangi karede olduğunu bilmediği için iki kareyi de aramak
             zorunda ve `step` bu alanı hiç okumaz (karar 229).
+        object_offset: Objenin kare merkezine göre yeri (m, kare
+            çerçevesi). Şartname "karenin içinde" diyor, ortasında değil;
+            kampanya bunu kurayla dağıtır.
+        gnss: GPS araçta mı. Doğruysa plan konum duraklarını içerir ve
+            duraklar gerçek, yakınsamış fix bekler (`default_plan`).
     """
 
     field_geometry: FieldGeometry
     profile: MissionProfile = field(default_factory=MissionProfile)
-    detection: DetectionModel | None = None
+    detection: object | None = None
     seed: int = 0
     mission_timeout: float = 600.0
-    plan: dict = field(default_factory=default_plan)
+    plan: dict | None = None
     object_square: str | None = None
+    object_offset: tuple[float, float] = (0.0, 0.0)
+    gnss: bool = False
 
     def __post_init__(self) -> None:
+        if self.plan is None:
+            self.plan = default_plan(gnss_stops=self.gnss)
         self.fsm = MissionFsm(plan=dict(self.plan))
-        self._rng = sensor_rng(self.seed, "detection")
         if self.object_square is None and self.field_geometry.squares:
             names = [sq.name for sq in self.field_geometry.squares]
             # Kura tespit rastgeleliğinden **ayrı** akıştan çekilir:
@@ -160,21 +196,37 @@ class MissionGuidance:
             self.object_square = str(sensor_rng(self.seed, "kura").choice(names))
         elif self.object_square is not None:
             self.field_geometry.square(self.object_square)  # adı doğrula
-        # **Kare başına ayrı takipçi.** Tek takipçi paylaşıldığında
-        # `confirmed` kalıcı olduğu için Kare 2 fazı girildiği anda
-        # (ölçüm: 0.02 s sonra) tamamlanmış sayılıyordu -- Kare 1'in
-        # tespiti Kare 2'nin puanını veriyordu. İki kare bağımsız
-        # hedeflerdir ve bağımsız izlenmek zorundadır.
-        self._trackers = (
-            {name: DetectionTracker(self.detection) for name in ("kare1", "kare2")}
-            if self.detection is not None
-            else {}
-        )
+        self.object_found_t: float | None = None
+        self._gnss_fix = False
+        self._surfaced_since = None
+        self._homing = False
+        self._final_surface_t: float | None = None
         self._followers: dict[Phase, PathFollower] = {}
         self._last_t = 0.0
         self._last_reference = ControlReference(depth=self.profile.cruise_depth, yaw=0.0)
         self._abort_reason: str | None = None
         self._build_paths()
+
+    @property
+    def object_position(self) -> np.ndarray:
+        """Objenin **gerçek** NED konumu (m). Yalnız kamera ve puanlayıcı okur."""
+        square = self.field_geometry.square(str(self.object_square))
+        c, s = math.cos(square.heading), math.sin(square.heading)
+        dx, dy = self.object_offset
+        x, y = square.center + np.array([c * dx - s * dy, s * dx + c * dy])
+        return np.array([x, y, self.field_geometry.bottom_depth])
+
+    def camera(self) -> ObjectCamera | None:
+        """Bu görevin kamera sensörü; `run_closed_loop`un sensör listesine eklenir."""
+        return (
+            None if self.detection is None else ObjectCamera(self.detection, self.object_position)
+        )
+
+    def observe(self, bus) -> None:
+        """Araç durumu olmayan ölçümleri okur: tespit sonucu ve GPS fix'i."""
+        if self.object_found_t is None and bus.value("camera.object", [0.0])[0] > 0.5:
+            self.object_found_t = float(bus["camera.object"].t_sample)
+        self._gnss_fix = bool(bus.value("gnss.rtk", [0.0], max_age=1.5)[0] > 0.5)
 
     def _build_paths(self) -> None:
         geometry = self.field_geometry
@@ -222,19 +274,35 @@ class MissionGuidance:
                         y=float(geometry.arrival[1]),
                         **profile.cruise_vertical(),
                         speed=profile.cruise_speed,
-                        capture_radius=ARRIVAL_RADIUS,
+                        capture_radius=ARRIVAL_CAPTURE,
                         name="varis",
                     )
                 ],
                 config=los,
             ),
         }
+        # GPS durakları: ayak hedeften önce biter, asıl ayak yaklaşma olur.
+        for leg, approach, start in (
+            (Phase.TRANSIT_1, Phase.APPROACH_1, geometry.start),
+            (Phase.RETURN, Phase.APPROACH_3, kare2.center),
+        ):
+            if approach not in self.plan:
+                continue
+            target = self._followers[leg].waypoints[0]
+            self._followers[approach] = self._followers[leg]
+            back = np.asarray(start, dtype=float) - target.xy
+            back *= min(GNSS_STOP_DISTANCE / max(float(np.linalg.norm(back)), 1e-9), 1.0)
+            x, y = target.xy + back
+            stop = replace(target, x=float(x), y=float(y), name=f"{target.name}_konum")
+            self._followers[leg] = PathFollower([stop], config=los)
 
     def reset(self) -> None:
         self.fsm.reset()
-        self._rng = sensor_rng(self.seed, "detection")
-        for tracker in self._trackers.values():
-            tracker.reset()
+        self.object_found_t = None
+        self._gnss_fix = False
+        self._surfaced_since = None
+        self._homing = False
+        self._final_surface_t = None
         for follower in self._followers.values():
             follower.reset()
         self._last_t = 0.0
@@ -244,11 +312,26 @@ class MissionGuidance:
         """Dışarıdan iptal (sağlık denetimi, operatör)."""
         self._abort_reason = str(reason)
 
+    @property
+    def finished(self) -> bool:
+        """Araç nihai fazda yüzeye çıktı mı.
+
+        Görev burada **biter**. Koşu sürseydi araç GPS ile düzelip
+        varışa yüzeyden sürünüyor ve kazanmadığı puanı alıyordu; oysa
+        çıkıştan sonra yüzeyden ilerlemek yasak (Madde 7.3.1).
+        """
+        since = self._final_surface_t
+        return since is not None and self._last_t - since >= SETTLE_SECONDS
+
     # --- bağlam ----------------------------------------------------------
 
     def _context(self, t: float, estimate: StateEstimate, dt: float) -> MissionContext:
         depth = estimate.z
         surfaced = depth is not None and depth <= SURFACE_DEPTH
+        if not surfaced:
+            self._surfaced_since = None
+        elif self._surfaced_since is None:
+            self._surfaced_since = float(t)
         position = (
             None
             if estimate.p_xy is None
@@ -257,24 +340,24 @@ class MissionGuidance:
                 float(estimate.p_xy[1]),
             )
         )
+        phase = self.fsm.phase
+        if self.fsm.done and surfaced and self._final_surface_t is None:
+            self._final_surface_t = float(t)
+        follower = self._followers.get(phase)
         inside = False
-        confirmed = False
-        square_name = {Phase.SQUARE_1: "kare1", Phase.SQUARE_2: "kare2"}.get(self.fsm.phase)
-        if square_name is not None and position is not None:
-            square = self.field_geometry.square(square_name)
-            inside = square.inside(position, previously_inside=True)
-            confirmed = self._run_detection(t, dt, estimate, square)
-        elif self.fsm.phase in (Phase.TRANSIT_1, Phase.TRANSIT_2) and position is not None:
-            target = "kare1" if self.fsm.phase is Phase.TRANSIT_1 else "kare2"
-            inside = self.field_geometry.square(target).inside(position)
-
-        follower = self._followers.get(self.fsm.phase)
+        square_done = False
         at_arrival = False
-        if self.fsm.phase is Phase.RETURN and position is not None:
-            at_arrival = (
-                float(np.linalg.norm(np.array(position) - self.field_geometry.arrival))
-                <= ARRIVAL_RADIUS
-            )
+        if position is not None:
+            offset = float(np.linalg.norm(np.array(position) - self._target(phase)))
+            if phase in (Phase.SQUARE_1, Phase.SQUARE_2):
+                inside = self._square(phase).inside(position, previously_inside=True)
+                # Obje bulunduysa ikinci karede arama yapılmaz: tek obje var.
+                self._homing = self.object_found_t is not None or follower.finished
+                square_done = self._homing and offset <= HOLD_RADIUS
+            elif phase in _SQUARE_LEGS:
+                inside = self._square(phase).inside(position)
+            elif phase in (Phase.RETURN, Phase.APPROACH_3):
+                at_arrival = offset <= ARRIVAL_CAPTURE
 
         reason = self._abort_reason
         if (
@@ -290,31 +373,25 @@ class MissionGuidance:
             altitude=estimate.altitude,
             position=position,
             surfaced=surfaced,
-            # Yüzeydeyken GPS fix varsayılır: GNSS kanalı kestirimciye
-            # bağlıysa gerçek fix oradan gelir; bağlı değilse yüzeyde
-            # olmak yeterli sayılır ve bu sınır belgelenir.
-            gnss_fix=bool(surfaced),
+            gnss_fix=self._gnss_fix,
+            surface_time=0.0 if self._surfaced_since is None else float(t) - self._surfaced_since,
             inside_square=bool(inside),
-            detection_confirmed=bool(confirmed),
+            square_done=bool(square_done),
             leg_finished=bool(follower.finished) if follower is not None else False,
             at_arrival=at_arrival,
             abort_reason=reason,
             mission_timeout=self.mission_timeout,
         )
 
-    def _run_detection(self, t, dt, estimate: StateEstimate, square) -> bool:
-        """Tespit vekilini bir adım ilerletir.
+    def _square(self, phase: Phase):
+        """Fazın ait olduğu kare; kareye ait olmayan fazda `None`."""
+        name = _PHASE_SQUARE.get(phase)
+        return None if name is None else self.field_geometry.square(name)
 
-        Hedef karenin merkezinde varsayılır: gerçek nesne konumu
-        şartnamede yok (`TBD`) ve merkez en az bilgi içeren seçimdir.
-        Biçme deseni merkezi pruvada geçtiği için bu konum tespit
-        edilebilir; desenin kapsaması merkeze özel değil.
-        """
-        tracker = self._trackers.get(square.name)
-        if tracker is None or estimate.p_xy is None or estimate.yaw is None:
-            return False
-        distance, bearing = relative_geometry(estimate.p_xy, estimate.yaw, square.center)
-        return tracker.step(t, dt, distance, bearing, self._rng)
+    def _target(self, phase: Phase) -> np.ndarray:
+        """Fazın yatay hedefi: karenin merkezi ya da varış noktası."""
+        square = self._square(phase)
+        return np.asarray(self.field_geometry.arrival if square is None else square.center)[:2]
 
     # --- güdüm -----------------------------------------------------------
 
@@ -333,19 +410,45 @@ class MissionGuidance:
         profile = self.profile
         hold_yaw = self._last_reference.yaw or 0.0
 
-        if phase in (Phase.PREP, Phase.SURFACE_1, Phase.SURFACE_2, Phase.ARRIVAL, Phase.ABORT):
-            # Yüzeye çık / yüzeyde kal: ilerleme yok, kerteriz korunur.
+        if phase in (Phase.SURFACE_1, Phase.SURFACE_2, Phase.ARRIVAL):
+            # Çıkış onlarca saniye sürer ve puan yüzeydeki konuma verilir:
+            # araç çıkarken hedefin üstünde tutulur, akıntıya bırakılmaz.
+            # Konum beklenen çıkışta anten sudan tam çıkmalı: hedef sıfır.
+            waits = self.gnss and phase is Phase.SURFACE_1
+            depth = 0.0 if waits else profile.surface_depth
+            return self._go_to(self._target(phase), estimate, depth=depth)
+
+        if phase in (Phase.PREP, Phase.ABORT):
             # İptalde de yüzeye çıkmak doğru davranıştır (araç bulunabilir
-            # olmalı), o yüzden aynı referans.
+            # olmalı); konum güvenilir olmayabileceği için ilerleme yok.
             return ControlReference(depth=profile.surface_depth, yaw=hold_yaw, surge=0.0)
 
-        if phase in (Phase.DIVE_1, Phase.DIVE_2):
-            return ControlReference(depth=profile.cruise_depth, yaw=hold_yaw, surge=0.0)
+        if phase in (Phase.FIX_1, Phase.FIX_3):
+            # Anten sudan tam çıksın diye araç yüzeyin kendisine sürülür.
+            return ControlReference(depth=0.0, yaw=hold_yaw, surge=0.0)
+
+        if phase in (Phase.SQUARE_1, Phase.SQUARE_2) and self._homing:
+            return self._go_to(self._target(phase), estimate, **profile.search_vertical())
 
         follower = self._followers.get(phase)
         if follower is None:
-            return ControlReference(depth=profile.cruise_depth, yaw=hold_yaw, surge=0.0)
+            return ControlReference(**profile.cruise_vertical(), yaw=hold_yaw, surge=0.0)
         return follower.step(estimate, dt)
+
+    def _go_to(self, point, estimate: StateEstimate, **vertical) -> ControlReference:
+        """Noktaya git ve üstünde kal.
+
+        Hız uzaklıkla azalır ve hedefe dönülmeden ilerlenmez, yani araç
+        noktayı geçip geri dönmez. Durma çemberinin içinde burun sabit
+        kalır: yakın mesafede kerteriz kestirim gürültüsüyle savrulur.
+        """
+        yaw, surge = self._last_reference.yaw or 0.0, 0.0
+        if estimate.p_xy is not None and estimate.yaw is not None:
+            distance, bearing = relative_geometry(estimate.p_xy, estimate.yaw, point)
+            if distance > 0.5 * HOLD_RADIUS:
+                yaw = wrap_pi(float(estimate.yaw) + bearing)
+                surge = min(self.profile.search_speed, 0.5 * distance) * max(0.0, math.cos(bearing))
+        return ControlReference(**vertical, yaw=yaw, surge=surge)
 
     # --- kayıt -----------------------------------------------------------
 
@@ -359,19 +462,13 @@ class MissionGuidance:
         phases = list(self.plan)
         follower = self._followers.get(self.fsm.phase)
         cross = np.nan if follower is None or follower.last is None else follower.last.e
-        tracker = self._trackers.get(
-            {Phase.SQUARE_1: "kare1", Phase.SQUARE_2: "kare2"}.get(self.fsm.phase, "")
-        )
         return {
             "mission.phase": np.array([float(phases.index(self.fsm.phase))]),
             "mission.t_in_phase": np.array([self.fsm.time_in_phase(self._last_t)]),
             "mission.cross_track": np.array([cross]),
             "mission.wp_index": np.array([np.nan if follower is None else float(follower.index)]),
             "mission.sideslip": np.array([np.nan if follower is None else follower.last_sideslip]),
-            "mission.detect_rate": np.array([0.0 if tracker is None else tracker.last_rate]),
-            "mission.detect_confirmed": np.array(
-                [0.0 if tracker is None else float(tracker.confirmed)]
-            ),
+            "mission.detect_confirmed": np.array([float(self.object_found_t is not None)]),
         }
 
     def phase_index(self, phase: Phase) -> int:
@@ -384,9 +481,6 @@ class MissionGuidance:
             f"  obje: {self.object_square} (kura)"
         ]
         lines += [f"  {record}" for record in self.fsm.history]
-        for name, tracker in self._trackers.items():
-            lines.append(
-                f"  {name}: onaylandı={tracker.confirmed} "
-                f"ilk={tracker.first_detection_t} onay={tracker.confirm_t}"
-            )
+        found = self.object_found_t
+        lines.append("  obje bulunamadı" if found is None else f"  obje bulundu: t={found:.1f} s")
         return "\n".join(lines)

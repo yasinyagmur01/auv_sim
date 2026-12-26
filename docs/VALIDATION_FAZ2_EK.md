@@ -10,7 +10,7 @@ Testler: `tests/test_t51_optics.py` (23 iddia).
 Yeniden üretme::
 
     python -m tools.optics_trade                 # §1-§7
-    python -m tools.optics_campaign --seeds 50    # §8
+    python -m tools.kampanya --cases optik_6ntu optik_1ntu optik_6ntu_yuksek   # §8
 
 Bütün çıktılar `source: sim` etiketi taşır (Madde 7.3.2.3).
 
@@ -25,17 +25,10 @@ suda Snell ile 75.8°), 640 px girdi, `n50 = 8` çevrim (COCO 32 px
 eşiğinden türetildi), eşik kontrast 0.05 (yer tutucu), fener ayrımı
 0.25 m.
 
-shortcut: `tools/optics_campaign.py` `uwsim.mission.run.DetectionModel`i
-çocuk süreçte geçici olarak değiştiriyor. `run_mission` tespit modelini
-doğrudan kuruyor ve `MissionSetup` bir `detection` alanı taşımıyor;
-o dosya Faz 2 boyunca başka bir ajanın elindeydi. `MissionSetup.detection`
-eklenince bu yama kaldırılmalı.
-
-shortcut: tespit modeli irtifayı güdümden **almıyor**, `CameraSpec.altitude`
-nominalinden alıyor -- `uwsim/mission/autonomy.py` tespit modeline yalnız
-yatay mesafe ve kerteriz geçiriyor. Nominal, görev profilindeki gerçek
-arama irtifasıyla elle aynı tutulmak zorunda. Güdüme irtifa eklenince
-alan kaldırılmalı.
+> **2026-12-26:** §6-§7'nin bulduğu iki engel kalktı. Tespit artık gerçek
+> irtifadan hesaplanıyor (karar 414) ve şerit aralığının 1,5 m tabanı yok
+> (karar 419). Aşağıdaki tablolar düzeltmeden **önceki** ölçümdür; görev
+> içindeki güncel sonuç `docs/VALIDATION_GOREV.md`'de.
 
 ---
 
@@ -340,10 +333,9 @@ onlar da yükseltilmeli.
 
 ## 8. Monte Carlo — 30 puanlık kalemin gerçek getirisi
 
-(Bu bölüm `python -m tools.optics_campaign --seeds 50` çıktısıyla
-dolduruldu; koşu 2026-12-24.)
-
-PLACEHOLDER_KAMPANYA
+Bu ölçüm hiç koşulmadı ve yerini `tools/kampanya.py` aldı: eski betik
+aracı 16 m irtifada uçuruyordu, orada kamera objeyi göremez. Optik
+kiplerin sonucu `docs/VALIDATION_GOREV.md`'de.
 
 ---
 

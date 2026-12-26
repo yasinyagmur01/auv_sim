@@ -1,8 +1,10 @@
-"""T52: patlamalı kilit kaybı istenen oranı ve süreyi üretiyor mu."""
+"""T52: patlamalı kilit kaybı istenen oranı ve süreyi üretiyor mu; kampanya güvenilir mi."""
 
 import numpy as np
 import pytest
+import yaml
 
+from tools import kampanya
 from tools.gorsel_dvl_kampanya import outage_step
 
 
@@ -22,3 +24,27 @@ def test_outage_fraction_and_length(fraction):
 @pytest.mark.parametrize("fraction, expected", [(0.0, False), (1.0, True)])
 def test_outage_limits(fraction, expected):
     assert outage_step(not expected, 0.05, fraction, np.random.default_rng(1)) is expected
+
+
+def test_every_campaign_case_builds_its_world(tmp_path, monkeypatch):
+    monkeypatch.setattr(kampanya, "CONFIG_DIR", tmp_path)
+    for name in kampanya.CASES:
+        world = kampanya.configs(name)
+        env = yaml.safe_load(open(world["env"], encoding="utf-8"))
+        field = yaml.safe_load(open(world["field"], encoding="utf-8"))
+        assert env["seabed"]["flat_depth"]["value"] == field["bottom_depth"]
+    fast = yaml.safe_load(open(kampanya.configs("samandira__current_0.5")["env"], encoding="utf-8"))
+    assert np.hypot(*fast["current_n"]["value"][:2]) == pytest.approx(0.5)
+
+
+def test_a_cut_campaign_resumes_without_repeating(tmp_path):
+    """Kesinti yarım satır bırakır; o koşu yeniden yapılır, bitenler korunur."""
+    out = tmp_path / "k.jsonl"
+    args = ["--cases", "samandira", "--seeds", "2", "--duration", "1", "--workers", "2"]
+    assert kampanya.main([*args, "--out", str(out)]) == 0
+    first, second = out.read_text(encoding="utf-8").splitlines()
+    out.write_text(first + "\n" + second[:40] + "\n", encoding="utf-8")
+    assert kampanya.main([*args, "--out", str(out)]) == 0
+    rows = kampanya.load(out)
+    assert sorted(r["seed"] for r in rows) == [1, 2]
+    assert out.read_text(encoding="utf-8").startswith(first)

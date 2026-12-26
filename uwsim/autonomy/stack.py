@@ -181,6 +181,11 @@ class ControlAutonomy:
     def step(self, t: float, bus: MeasurementBus) -> AutonomyOutput:
         self.n_steps += 1
         estimate = self.estimator.update(t, bus)
+        # Araç durumu olmayan ölçümler (kamera tespiti, GPS fix durumu)
+        # kestirimden geçmez; isteyen güdüm onları veri yolundan okur.
+        observe = getattr(self.guidance, "observe", None)
+        if callable(observe):
+            observe(bus)
         reference = self.guidance.step(t, estimate)
 
         tau, channels = self.controller.step(estimate, reference, self.dt, freeze_axes=self._freeze)
