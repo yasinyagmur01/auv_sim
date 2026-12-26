@@ -354,3 +354,69 @@ Sınamalar: `tests/test_t53_gorev_gercegi.py`.
      Sınırı: tek yanlış RTK çözümüne de inanılır (yansımada olur).
      Simülasyonda yanlış sabitlenme yoktur; araçta ardışık iki tutarlı
      fix istemek gerekebilir.
+
+424. **Arama irtifası hız kamerasının odak sınırının üstünde kalır:
+     0,4 m değil 0,5 m.** Kamera gövdenin 0,15 m altında; 0,4 m'de dipten
+     0,25 m kalıyor ve `min_altitude` 0,3 m. Ölçüldü: 8 koşunun hepsinde
+     arama boyunca **tek geçerli hız ölçümü yok**. Araç aramayı itki
+     modeliyle yapıyor, konum kuzeye ortalama 0,9 m kayıyor ve sarmal
+     objenin yanından geçiyordu. 0,5 m'de kayma kayboluyor.
+
+     Aynı araştırmada bulunan iki hata daha düzeltildi:
+
+     * `in_field_of_view` aşağı bakan kameraya **pruva kerterizi** kapısı
+       uyguluyordu (|ψ| ≤ yarım FOV). Tam altta, hafif yanda kalan obje
+       görünmez sayılıyordu. Artık gerçek eğik koni: obje doğrultusu ile
+       eksen arasındaki açı.
+     * Arama şeritleri seyrin 6 m'lik bakış mesafesiyle takip ediliyordu;
+       3 m'lik şeritte araç hatta hiç oturmuyordu. Aramada 1 m
+       (`SEARCH_LOOKAHEAD`) ve dönüşte `cos(yön hatası)` ile yavaşlama.
+
+     Adım adım etki. 8 tohumun kayıtlı gerçek izi × 400 rastgele obje
+     yeri, 6 NTU; standart hata ±0,03:
+
+     | adım | tespit |
+     |---|---|
+     | kampanyadaki hâl (`081afe8`) | %34 |
+     | + gerçek görüş konisi | %48 |
+     | + arama takibi | %52 |
+     | + merkezden dışa sarmal (karar 425) | %59 |
+     | + 0,5 m irtifa | %78 |
+
+     Bu izler yalnız Kare 1'dir. Kare 2'de konum hatası daha büyük; iki
+     kare birlikte hesapla %68, tam görevde ölçülen 11/16 (eskiden 8/16).
+
+     İz hesabı kampanyayla sınandı: ilk 8 tohumda objesi Kare 1'de olan
+     beş koşunun beşinde de bulundu/bulunmadı sonucu aynı.
+
+     **Kalan sınır konum hatasıdır, desen değil.** Yarı genişlik 1,5-2,4 m,
+     halka aralığı 0,5-0,8 m ve hız 0,25-0,45 m/s tarandı (kinematik,
+     kayıtlı konum hatalarıyla): en iyi on seçeneğin hepsi %68-71.
+     Kaçan beş koşunun dördü Kare 2'de; konum hatası orada 0,9-1,8 m.
+
+     **İrtifa suya göre seçilir.** 1 NTU'da 0,8 m'den yanal tarama
+     ±0,69 m, 6 NTU'da 0,5 m'den ±0,39 m; 8 NTU'da 0,5 m'den ±0,15 m'ye
+     düşüyor. Yani 8 NTU'da ya hız kamerası ya tespit kamerası kör: çözüm
+     yazılımda değil, kamerayı gövdeye gömmekte ya da odak sınırını
+     kısaltmakta. 0,3 m odak sınırı **tahmindir**, ölçülmeli.
+
+     **Denendi, alınmadı:** akıntı kestirimini hızlandırmak
+     (`current_tau` 3600 s'den 200 s'ye). Kamera körken tespit %59'dan
+     %35'e düştü: filtre modelin hatasını akıntı sanıyor.
+
+425. **Arama merkezden dışa kare sarmaldır, görülen objeye dönülür.**
+     Biçme deseni karenin kenarından başlıyordu; konum hatası ~1 m iken
+     obje en çok merkez çevresinde beklenir ve süre biterse eksik kalan
+     kenar olmalıdır. 0,5 m aralıklı şeritler arasındaki 180° dönüş de
+     dönüş yarıçapına sığmıyordu; sarmalda dönüşler 90°. Yol uzunluğu
+     aynı (24 m). Karar 232'nin (tek şerit sayısı) yerini alır.
+
+     Kamera objeyi görüp onaylamadan kaçırırsa araç gördüğü yere döner,
+     en çok 10 s bekler (`camera.glimpse`, `GLIMPSE_SECONDS`). Eskiden
+     desen sürüyor, obje ~1 s'de kadrajdan çıkıyor ve onay düşüyordu.
+
+426. **Tespit işareti en yakın karenin içine çekilir** (`Square.clamp`).
+     Obje karelerden birinin içindedir (Madde 7.2.1) ve kareler 50 m
+     arayladır; dışarı düşen işaret yalnız konum hatasıdır. Gece
+     kampanyasında 48 tespitin 8'i bu yüzden puan almıyordu. Araçta
+     işareti koyan yazılım da aynısını yapmalı.

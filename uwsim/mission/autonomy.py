@@ -43,6 +43,11 @@ SETTLE_SECONDS = 5.0
 #: GPS durağının hedefe uzaklığı (m): kalan yolda biriken hata karenin
 #: yarı kenarından (2 m) küçük kalmalı.
 GNSS_STOP_DISTANCE = 20.0
+#: Arama deseninde bakış mesafesi (m). Seyrin 6 m'si 3 m'lik şeritte
+#: aracı hatta hiç oturtmuyordu (karar 424).
+SEARCH_LOOKAHEAD = 1.0
+#: Bir an görülen objenin üstünde onay için en çok beklenen süre (s).
+GLIMPSE_SECONDS = 10.0
 
 _SQUARE_LEGS = (Phase.TRANSIT_1, Phase.APPROACH_1, Phase.TRANSIT_2)
 _PHASE_SQUARE = {
@@ -65,7 +70,7 @@ class MissionProfile:
     cruise_speed: float = 0.6
     search_speed: float = 0.25
     surface_depth: float = 0.15
-    #: Biçme deseninin şerit aralığı (m). Görüş geometrisinden:
+    #: Arama deseninin halka aralığı (m). Görüş geometrisinden:
     #: 4 m menzilde 30° yarım görüş açısı yaklaşık 2·4·tan(30°) = 4.6 m
     #: yan kapsama verir; 4 m aralık örtüşmeli kapsama demektir.
     lane_spacing: float = 4.0
@@ -91,63 +96,43 @@ class MissionProfile:
 
 
 def square_search(square, profile: MissionProfile) -> list[Waypoint]:
-    """Kare içinde **biçme (lawnmower)** kapsama deseni.
+    """Karenin merkezinden dışa açılan **kare sarmal** arama deseni.
 
-    İlk tasarım merkez çevresinde dönen bir çokgendi ve işe yaramadı:
-    yörüngede kerteriz teğetseldir, yani araç merkeze **hiç bakmaz** ve
-    hedef 30°'lik görüş açısının dışında kalır. Ölçüm: iki kare fazının
-    ikisi de 120 s zaman aşımına düştü, tespit onaylanmadı.
+    Araç karede olduğunu sanır ama konumu ~1 m yanlış olabilir: obje en
+    çok merkez çevresinde beklenir, o yüzden arama oradan başlar ve süre
+    biterse kenar eksik kalır, merkez değil. Biçme deseni (kenardan
+    kenara) aynı yolda daha geç buluyordu ve 0,5 m aralıklı şeritler
+    arasında 180° dönmek gerekiyordu; sarmalda dönüşler 90°'dir (karar 425).
 
-    Biçme deseni iki nedenle doğru olan: (1) şeritler boyunca hedef
-    pruvada kalır, (2) nesnenin gerçek konumu şartnamede yok (`TBD`),
-    o yüzden **kapsama** aranır, belirli bir noktaya bakmak değil.
-
-    Şerit aralığı görüş geometrisinden gelir: `2·r·tan(yarım görüş)`,
-    tipik tespit menzili `r` ile. Fazla geniş aralık kareyi kapsamaz,
-    fazla sık aralık süreyi harcar.
+    `lane_spacing` halkaların en büyük aralığıdır ve kameranın yanal
+    taramasından gelir: geniş aralık boşluk bırakır, sık aralık süre yer.
     """
-    center = square.center
     half = square.size / 2.0 - 0.5
     spacing = float(profile.lane_spacing)
     if spacing <= 0.0:
         raise ValueError("lane_spacing pozitif olmalı")
-    # ceil: istenen aralıktan **geniş** şerit aralığı kapsama boşluğu
-    # bırakır. round ile 9 m'ye 3 şerit düşüyordu (aralık 4.5 m > 4.0 m).
-    n_lanes = max(2, int(math.ceil(2.0 * half / spacing)) + 1)
-    # Şerit sayısı **tek** olmak zorunda: ortadaki şerit karenin
-    # merkezinden geçer ve o şerit boyunca merkezin kerterizi sıfırdır.
-    # Kare 4 m'ye inince (Madde 7.2.1) bu bir incelik olmaktan çıktı:
-    # 1.5 m'lik iki şeritte merkez görüş açısının (±30°) **hiç** içine
-    # girmiyor -- şerit boyunca kerteriz 45° ile 90° arasında kalıyor --
-    # ve Kare 2 fazı 120 s zaman aşımına düşüyordu (ölçüldü). Tespit
-    # vekili hedefi kare merkezinde varsaydığı için (obje konumu `TBD`,
-    # Madde 7.2.1) desenin merkezden geçmesi gerekiyor.
-    if n_lanes % 2 == 0:
-        n_lanes += 1
-    # Yakalama yarıçapı şerit aralığını aşarsa yan geçiş anında "varıldı"
-    # sayılır ve şerit atlanır.
-    capture = min(1.0, 2.0 * half / (n_lanes - 1))
-    out: list[Waypoint] = []
-    index = 0
-    for lane in range(n_lanes):
-        y = -half + 2.0 * half * lane / (n_lanes - 1)
-        ends = [-half, +half] if lane % 2 == 0 else [+half, -half]
-        for x in ends:
-            local = np.array([x, y])
-            c, s = math.cos(square.heading), math.sin(square.heading)
-            point = center + np.array([c * local[0] - s * local[1], s * local[0] + c * local[1]])
-            out.append(
-                Waypoint(
-                    x=float(point[0]),
-                    y=float(point[1]),
-                    **profile.search_vertical(),
-                    speed=profile.search_speed,
-                    capture_radius=capture,
-                    name=f"{square.name}_serit{lane}_{index}",
-                )
-            )
-            index += 1
-    return out
+    # ceil: istenen aralıktan **geniş** halka aralığı kapsama boşluğu bırakır.
+    rings = max(1, int(math.ceil(half / spacing)))
+    step = half / rings
+    # Ayak boyları 1,1,2,2,3,3...; son ayak dış halkayı kapatır.
+    lengths = [(k + 2) // 2 for k in range(4 * rings)] + [2 * rings]
+    corners = [np.zeros(2)]
+    for k, length in enumerate(lengths):
+        turn = 0.5 * math.pi * k
+        corners.append(corners[-1] + step * length * np.round([math.cos(turn), math.sin(turn)]))
+    c, s = math.cos(square.heading), math.sin(square.heading)
+    return [
+        Waypoint(
+            x=float(square.x + c * x - s * y),
+            y=float(square.y + s * x + c * y),
+            **profile.search_vertical(),
+            speed=profile.search_speed,
+            # Halka aralığını aşan yakalama yarıçapı köşeyi kestirir.
+            capture_radius=min(1.0, 0.5 * step),
+            name=f"{square.name}_kose{k}",
+        )
+        for k, (x, y) in enumerate(corners)
+    ]
 
 
 @dataclass
@@ -197,6 +182,9 @@ class MissionGuidance:
         elif self.object_square is not None:
             self.field_geometry.square(self.object_square)  # adı doğrula
         self.object_found_t: float | None = None
+        self._glimpse: tuple[float, np.ndarray] | None = None
+        self._seen_t = -math.inf
+        self._seen_xy = np.zeros(2)
         self._gnss_fix = False
         self._surfaced_since = None
         self._homing = False
@@ -226,6 +214,9 @@ class MissionGuidance:
         """Araç durumu olmayan ölçümleri okur: tespit sonucu ve GPS fix'i."""
         if self.object_found_t is None and bus.value("camera.object", [0.0])[0] > 0.5:
             self.object_found_t = float(bus["camera.object"].t_sample)
+        if "camera.glimpse" in bus and bus["camera.glimpse"].t_sample > self._seen_t:
+            seen = bus["camera.glimpse"]
+            self._glimpse = (float(seen.t_sample), np.asarray(seen.value, dtype=float))
         self._gnss_fix = bool(bus.value("gnss.rtk", [0.0], max_age=1.5)[0] > 0.5)
 
     def _build_paths(self) -> None:
@@ -233,7 +224,7 @@ class MissionGuidance:
         profile = self.profile
         kare1 = geometry.square("kare1")
         kare2 = geometry.square("kare2")
-        los = LosConfig()
+        los, search = LosConfig(), LosConfig(lookahead=SEARCH_LOOKAHEAD)
         self._followers = {
             Phase.TRANSIT_1: PathFollower(
                 [
@@ -252,7 +243,7 @@ class MissionGuidance:
             # Arama deseni **döngüsel**: desen fazın zaman aşımından
             # kısa sürüyor ve döngüsüz takipçi aracı kareden çıkarıyor
             # (karar 233).
-            Phase.SQUARE_1: PathFollower(square_search(kare1, profile), config=los, loop=True),
+            Phase.SQUARE_1: PathFollower(square_search(kare1, profile), config=search, loop=True),
             Phase.TRANSIT_2: PathFollower(
                 [
                     Waypoint(
@@ -266,7 +257,7 @@ class MissionGuidance:
                 ],
                 config=los,
             ),
-            Phase.SQUARE_2: PathFollower(square_search(kare2, profile), config=los, loop=True),
+            Phase.SQUARE_2: PathFollower(square_search(kare2, profile), config=search, loop=True),
             Phase.RETURN: PathFollower(
                 [
                     Waypoint(
@@ -299,6 +290,8 @@ class MissionGuidance:
     def reset(self) -> None:
         self.fsm.reset()
         self.object_found_t = None
+        self._glimpse = None
+        self._seen_t = -math.inf
         self._gnss_fix = False
         self._surfaced_since = None
         self._homing = False
@@ -398,6 +391,7 @@ class MissionGuidance:
     def step(self, t: float, estimate: StateEstimate) -> ControlReference:
         dt = max(float(t) - self._last_t, 0.0)
         self._last_t = float(t)
+        self._place_glimpse(estimate)
 
         context = self._context(t, estimate, dt)
         phase = self.fsm.step(context)
@@ -427,13 +421,36 @@ class MissionGuidance:
             # Anten sudan tam çıksın diye araç yüzeyin kendisine sürülür.
             return ControlReference(depth=0.0, yaw=hold_yaw, surge=0.0)
 
-        if phase in (Phase.SQUARE_1, Phase.SQUARE_2) and self._homing:
+        searching = phase in (Phase.SQUARE_1, Phase.SQUARE_2)
+        glimpsed = self.object_found_t is None and self._last_t - self._seen_t <= GLIMPSE_SECONDS
+        if searching and glimpsed:
+            # Desen sürerse obje kadrajdan ~1 s'de çıkar ve onay düşer. Süre
+            # sınırı, yanlış bir görmenin aramayı kilitlemesini önler.
+            return self._go_to(self._seen_xy, estimate, **profile.search_vertical())
+
+        if searching and self._homing:
             return self._go_to(self._target(phase), estimate, **profile.search_vertical())
 
         follower = self._followers.get(phase)
         if follower is None:
             return ControlReference(**profile.cruise_vertical(), yaw=hold_yaw, surge=0.0)
-        return follower.step(estimate, dt)
+        reference = follower.step(estimate, dt)
+        if searching and estimate.yaw is not None:
+            # Dönüş şerit aralığına sığsın: hedefe dönülmeden ilerlenmez.
+            turned = max(0.0, math.cos(reference.yaw - float(estimate.yaw)))
+            reference = replace(reference, surge=reference.surge * turned)
+        return reference
+
+    def _place_glimpse(self, estimate: StateEstimate) -> None:
+        """Kameranın gövdeye göre verdiği yeri, görüldüğü anda haritaya koyar."""
+        if self._glimpse is None or estimate.p_xy is None or estimate.yaw is None:
+            return
+        self._seen_t, (ahead, right) = self._glimpse
+        c, s = math.cos(estimate.yaw), math.sin(estimate.yaw)
+        self._seen_xy = np.asarray(estimate.p_xy, dtype=float)[:2] + np.array(
+            [c * ahead - s * right, s * ahead + c * right]
+        )
+        self._glimpse = None
 
     def _go_to(self, point, estimate: StateEstimate, **vertical) -> ControlReference:
         """Noktaya git ve üstünde kal.

@@ -87,10 +87,8 @@ def lateral_capture(m: OpticalDetectionModel, step: float = 0.01) -> float:
     """En buyuk yanal kacirma mesafesi (m): seridin yanindan gecerken
     obje hala tespit edilebiliyor mu.
 
-    Araç y ekseninde `offset` kadar yanindan geciyorsa, en yakin
-    yaklasma aninda obje tam yanda kalir; ama o anda kerteriz 90°'dir
-    ve FOV disindadir. Gercek tespit, obje **pruvada 45°'ye kadar**
-    acili iken olur. Bu yuzden tarama: her `offset` icin yol boyunca
+    Egik kamerada en iyi an, objenin tam yanda oldugu an degil biraz
+    onde oldugu andir. Bu yuzden tarama: her `offset` icin yol boyunca
     en yuksek olasiligi bul.
     """
     best = 0.0

@@ -67,6 +67,12 @@ class Square:
         local = np.abs(self.local(point))
         return float(np.max(local) - self.size / 2.0)
 
+    def clamp(self, point) -> np.ndarray:
+        """Noktaya en yakın, karenin içinde ya da sınırında kalan nokta (NED)."""
+        x, y = np.clip(self.local(point), -self.size / 2.0, self.size / 2.0)
+        c, s = math.cos(self.heading), math.sin(self.heading)
+        return self.center + np.array([c * x - s * y, s * x + c * y])
+
     def inside(self, point, previously_inside: bool = False) -> bool:
         """Histerezisli içeride/dışarıda kararı.
 

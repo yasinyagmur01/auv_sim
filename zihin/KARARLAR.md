@@ -1,6 +1,6 @@
 # Kararlar
 
-Numaralı teknik kararlar `docs/DECISIONS*.md` dosyalarında (son numara 423,
+Numaralı teknik kararlar `docs/DECISIONS*.md` dosyalarında (son numara 426,
 `docs/DECISIONS_FAZ2_EK.md`). Burada yalnız kullanıcının verdiği yön
 kararları durur.
 

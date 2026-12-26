@@ -1563,7 +1563,7 @@ Buradaki beş karar o belgenin **kod tarafındaki** sonucudur.
      hatasının kol kolu (≤ yarım kenar × δψ) ihmal ediliyor. Kamera
      modeli eklendiğinde ikisi birlikte hesaplanmalı.
 
-232. **Biçme deseninin şerit sayısı tek olmak zorunda.** Kare 4 m'ye
+232. *(Yerini karar 425 aldı: merkezden dışa sarmal.)* **Biçme deseninin şerit sayısı tek olmak zorunda.** Kare 4 m'ye
      inince (karar 227) desen 1.5 m'de iki şeride düştü ve **tespit
      tamamen durdu**: o şeritler boyunca kare merkezinin kerterizi 45°
      ile 90° arasında kalıyor, yani tespit vekilinin ±30°'lik görüş

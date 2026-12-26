@@ -1,4 +1,4 @@
-"""Görev puanı **gerçekten** kazanılmış olmalı (kararlar 414-418).
+"""Görev puanı **gerçekten** kazanılmış olmalı (kararlar 414-426).
 
 Buradaki her test, puanı ya da kestirimi sessizce şişiren ölçülmüş bir
 hatanın geri dönmesini yakalar.
@@ -7,21 +7,25 @@ hatanın geri dönmesini yakalar.
 from __future__ import annotations
 
 import json
+import math
 import re
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import yaml
 
 import uwsim.autonomy.nav as nav_module
+from tools.kampanya import CASES, WORLD
 from uwsim import SOURCE_TAG
+from uwsim.autonomy.control import StateEstimate
 from uwsim.core.bus import Measurement, MeasurementBus
 from uwsim.core.signals import ChannelRecorder
 from uwsim.io.replay import replay_from_run, write_viewer
 from uwsim.mission.autonomy import MissionGuidance, MissionProfile, square_search
 from uwsim.mission.detection import DetectionModel, ObjectCamera
-from uwsim.mission.field import load_field
+from uwsim.mission.field import Square, load_field
 from uwsim.mission.fsm import MissionContext, Phase, default_plan, verify_no_deadlock
 from uwsim.mission.run import MissionSetup, run_mission
 from uwsim.mission.scoring import MAX_SURFACE_SECONDS, MAX_SURFACINGS, score_run
@@ -162,6 +166,55 @@ def test_a_narrow_swath_gets_narrow_lanes(geometry):
     assert all(wp.capture_radius <= np.diff(lanes).min() + 1e-6 for wp in waypoints)
     with pytest.raises(ValueError, match="lane_spacing"):
         square_search(square, MissionProfile(lane_spacing=0.0))
+
+
+def test_the_search_starts_at_the_centre_and_leaves_no_gap(geometry):
+    """Süre biterse kenar eksik kalmalı, merkez değil; halkalar arası boşluk kalmamalı."""
+    square = geometry.square("kare1")
+    path = np.array(
+        [square.local(w.xy) for w in square_search(square, MissionProfile(lane_spacing=0.57))]
+    )
+    assert path[0] == pytest.approx([0.0, 0.0])
+    walked = np.concatenate([np.linspace(a, b, 60) for a, b in zip(path, path[1:], strict=False)])
+    grid = np.stack(np.meshgrid(*[np.linspace(-1.5, 1.5, 31)] * 2), axis=-1).reshape(-1, 1, 2)
+    gap = np.abs(grid - walked).max(axis=2).min(axis=1)
+    assert gap.max() <= 0.57 / 2 + 0.03
+
+
+def test_a_glimpsed_object_is_revisited_but_not_forever(geometry):
+    """Kadrajdan ~1 s'de çıkan obje onaylanamıyordu: araç gördüğü yere döner."""
+    guidance = MissionGuidance(geometry, detection=DetectionModel())
+    guidance.fsm.phase = Phase.SQUARE_1
+    here = geometry.square("kare1").center + [0.5, 0.0]
+    estimate = StateEstimate(z=7.0, altitude=0.5, yaw=0.0, p_xy=here)
+    guidance.step(0.0, estimate)
+    bus = MeasurementBus()
+    bus.publish(Measurement("camera.glimpse", 1.0, [0.0, 1.0]))  # 1 m sancakta
+    guidance.observe(bus)
+    assert guidance.step(1.0, estimate).yaw == pytest.approx(math.pi / 2)
+    guidance.observe(bus)  # veri yolu son değeri tutar: aynı görme süreyi uzatmaz
+    assert guidance.step(10.0, estimate).yaw == pytest.approx(math.pi / 2)
+    assert guidance.step(12.0, estimate).yaw != pytest.approx(math.pi / 2)
+
+
+def test_a_mark_outside_the_square_is_pulled_to_its_edge():
+    square = Square(name="k", x=40.0, y=-15.0, size=4.0, heading=math.radians(30.0))
+    inside = square.center + [0.3, -0.7]
+    assert square.clamp(inside) == pytest.approx(inside)
+    pulled = square.clamp(square.center + [5.0, 1.0])
+    assert square.signed_distance(pulled) == pytest.approx(0.0, abs=1e-9)
+
+
+def test_the_search_altitude_keeps_the_velocity_camera_alive():
+    """Ölçüldü: 0,4 m'de kamera dipten 0,25 m'de, odak sınırının (0,3 m) altında kalıyor.
+
+    Arama hız ölçümü olmadan yapılıyor, konum ~1 m kayıyor ve obje kaçıyordu.
+    """
+    for name, case in CASES.items():
+        world = {**WORLD, **case}
+        aid = yaml.safe_load(Path(world["sensors"]).read_text(encoding="utf-8"))["sensors"]["akis"]
+        clearance = world["search"] - aid["position"]["value"][2]
+        assert clearance >= aid["min_altitude"]["value"] + 0.04, name
 
 
 # --- derinlik kilitlenmesi -------------------------------------------------

@@ -10,7 +10,7 @@
 
 Proje kökü: `C:\Users\yasin\OneDrive\Desktop\auv_sim`
 
-- 612 test fonksiyonu (235 tasarım kararı, ~20422 satır kod). Parametreli testler birden çok koşu ürettiği
+- 616 test fonksiyonu (235 tasarım kararı, ~20454 satır kod). Parametreli testler birden çok koşu ürettiği
   için `pytest` daha yüksek bir sayı bildirir.
 - Üretildiği an: `python tools/make_devir.py`
 
@@ -52,15 +52,17 @@ kamera modeli (Faz 2), görev gerçekliği düzeltmeleri, görsel ikiz.
 | Konu | Nerede |
 |---|---|
 | DVL alınmayacak; hız ve konum itki modeli + kamera + şamandıra ya da GPS ile | `docs/ARASTIRMA_FAZ1.md`, `docs/ARASTIRMA_FAZ3_GORSEL_DVL.md` |
-| Kamera ve su optiği, 0,4 m irtifada arama | `docs/ARASTIRMA_FAZ2_RENDER.md`, `docs/VALIDATION_FAZ2_EK.md` |
-| Puanı şişiren hataların düzeltilmesi (kararlar 414-423) | `docs/DECISIONS_FAZ2_EK.md` |
+| Kamera ve su optiği (arama irtifası artık 0,5 m: karar 424) | `docs/ARASTIRMA_FAZ2_RENDER.md`, `docs/VALIDATION_FAZ2_EK.md` |
+| Puanı şişiren hataların düzeltilmesi (kararlar 414-426) | `docs/DECISIONS_FAZ2_EK.md` |
 | Güncel görev kampanyası | `tools/kampanya.py`, `docs/VALIDATION_GOREV.md` |
 | Görsel ikiz | `python -m tools.gorsel_ikiz --kip samandira --seed 1 --ac` |
 | Mekanik ve elektrik ekiplerinden istekler | `docs/ekip/istekler.html` |
 
 **Kampanya sonucu** (920 koşu, 100 üzerinden görev puanı): şamandıra 92,
 araca takılı GPS 77; gerçek optik modelle ve 6 NTU suda şamandıra 79.
-En büyük açık kalem obje tespiti (%46). Koşulların hepsi varsayımdır.
+Sonra obje arama düzeltildi (kararlar 424-426): 6 NTU'da tespit 16 koşuda
+8'den 11'e, 1 NTU'da 8 koşuda 4'ten 7'ye çıktı. Kalan sınır konum hatası.
+Koşulların hepsi varsayımdır.
 
 > **2026-12-26'dan önceki bütün görev puanları şişkindir** (bu belgenin
 > §5'i ve `docs/VALIDATION.md` dahil): tespit aracın sandığı konumdan
@@ -3107,7 +3109,7 @@ Buradaki beş karar o belgenin **kod tarafındaki** sonucudur.
      hatasının kol kolu (≤ yarım kenar × δψ) ihmal ediliyor. Kamera
      modeli eklendiğinde ikisi birlikte hesaplanmalı.
 
-232. **Biçme deseninin şerit sayısı tek olmak zorunda.** Kare 4 m'ye
+232. *(Yerini karar 425 aldı: merkezden dışa sarmal.)* **Biçme deseninin şerit sayısı tek olmak zorunda.** Kare 4 m'ye
      inince (karar 227) desen 1.5 m'de iki şeride düştü ve **tespit
      tamamen durdu**: o şeritler boyunca kare merkezinin kerterizi 45°
      ile 90° arasında kalıyor, yani tespit vekilinin ±30°'lik görüş

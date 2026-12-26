@@ -223,7 +223,15 @@ def test_probability_falls_with_range_and_vanishes_outside_fov():
     near = model.frame_probability(0.1, 0.0)
     far = model.frame_probability(0.45, 0.0)
     assert near > far
-    assert model.frame_probability(0.1, math.radians(89.0)) == 0.0
+    # Aşağı bakan kamera her yöne aynı görür: yandaki obje pruvadakiyle eş,
+    # koninin dışındaki (45° > 37,9°) her yönde görünmez.
+    side = math.radians(89.0)
+    assert model.frame_probability(0.1, side) == pytest.approx(near)
+    assert model.frame_probability(0.4, 0.0) == model.frame_probability(0.4, side) == 0.0
+    # Öne eğik kamera önünü görür, aynı uzaklıkta arkasını görmez.
+    tilted = OpticalDetectionModel(camera=CameraSpec(altitude=0.4, tilt=math.radians(20.0)))
+    assert tilted.frame_probability(0.2, 0.0) > 0.5
+    assert tilted.frame_probability(0.2, math.pi) == 0.0
     assert model.rate(50.0, 0.0) == 0.0
     assert model.expected_time(50.0, 0.0) == math.inf
 

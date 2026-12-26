@@ -14,6 +14,11 @@ Yeniden üretme::
 
 Bütün çıktılar `source: sim` etiketi taşır (Madde 7.3.2.3).
 
+> **2026-12-26: yanal tarama ve şerit sayıları eski.** Aşağı bakan kameraya
+> yanlışlıkla pruva kerterizi kapısı uygulanıyordu, gerçek tarama daha
+> geniş (0,4 m'de ±0,34 m). Önerilen arama irtifası da 0,4 m değil 0,5 m:
+> altında hız kamerası kör kalıyor. Karar 424.
+
 ---
 
 ## 0. Ölçüm düzeneği ve kısayolları

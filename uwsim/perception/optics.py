@@ -627,21 +627,20 @@ class OpticalDetectionModel:
     ) -> bool:
         """Obje kameranın konisi içinde mi.
 
-        İki kapı: (1) gövdeye göre kerteriz yarım FOV içinde,
-        (2) objenin kameradan görülme açısı eğimli koninin açıklığı
-        içinde. İkincisi eğimin asıl etkisi: tam aşağı bakan kamera
-        yalnız `h*tan(FOV/2)` yarıçapındaki daireyi görür, öne eğilen
-        kamera o daireyi ileriye taşır -- yakını kaybeder, uzağı
-        kazanır.
+        Koninin ekseni dikeyden pruvaya `tilt` kadar yatıktır; objenin
+        bakış doğrultusuyla eksen arasındaki açı yarım FOV'u aşmamalı.
+        Tam aşağı bakan kamera `h*tan(FOV/2)` yarıçaplı daireyi **her
+        yöne** görür, öne eğilen kamera o daireyi ileriye taşır.
+
+        Eskiden pruva kerterizi ayrıca yarım FOV ile sınırlanıyordu: bu
+        ileri bakan kameranın kuralıdır ve aşağı bakan kameranın tam
+        altındaki, hafif yanda kalan objeyi görünmez yapıyordu (karar 424).
         """
-        psi = abs(math.remainder(float(bearing), 2.0 * math.pi))
-        if psi > self.camera.half_fov:
-            return False
-        _, grazing = self.geometry(distance, altitude)
-        # Koninin ekseni dikeyden `tilt` kadar öne yatık; eksenle obje
-        # arasındaki açı = |(pi/2 - grazing) - tilt|.
-        off_axis = abs((math.pi / 2.0 - grazing) - float(self.camera.tilt))
-        return off_axis <= self.camera.half_fov
+        h = max(0.0, float(self.camera.altitude if altitude is None else altitude))
+        d = max(0.0, float(distance))
+        tilt = float(self.camera.tilt)
+        along_axis = d * math.cos(float(bearing)) * math.sin(tilt) + h * math.cos(tilt)
+        return along_axis >= math.hypot(d, h) * math.cos(self.camera.half_fov)
 
     def frame_probability(
         self, distance: float, bearing: float, altitude: float | None = None

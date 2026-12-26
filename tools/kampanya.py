@@ -71,9 +71,10 @@ CASES: dict[str, dict] = {
         "set": {"sensors.mag.hard_iron": RAW_COMPASS},
     },
     "kamera_yalniz": {"sensors": SENSORS_CAMERA},
-    # Tespit gerçekten kameradan: 0,4 m irtifa, sık şerit (docs/VALIDATION_FAZ2_EK.md).
-    "optik_6ntu": {"ntu": 6.0, "search": 0.4, "lanes": 0.57},
-    "optik_1ntu": {"ntu": 1.0, "search": 0.4, "lanes": 0.57},
+    # Tespit gerçekten kameradan. İrtifa suya göre: bulanıkta alçak, berrakta
+    # yüksek ve seyrek halka. 0,45 m'nin altında hız kamerası kör kalır (karar 424).
+    "optik_6ntu": {"ntu": 6.0, "search": 0.5, "lanes": 0.57},
+    "optik_1ntu": {"ntu": 1.0, "search": 0.8, "lanes": 1.0},
     "optik_6ntu_yuksek": {"ntu": 6.0},
 }
 

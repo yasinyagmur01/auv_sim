@@ -1,6 +1,6 @@
 # Doğrulama — tam görev kampanyası (2026-12-26)
 
-920 tam görev koşusu, 28 kip, hatasız. Kod: `081afe8`. Bütün çıktılar
+920 tam görev koşusu, 28 kip, hatasız. Kod: `081afe8` (§7 daha yeni). Bütün çıktılar
 `source: sim` etiketi taşır (Madde 7.3.2.3).
 
 Yeniden üretme (aynı tohum aynı sonucu verir; 8 işçiyle ~5 saat)::
@@ -10,6 +10,9 @@ Yeniden üretme (aynı tohum aynı sonucu verir; 8 işçiyle ~5 saat)::
     python -m tools.kampanya --ozet runs/kampanya/gece.jsonl
 
 Ham veri `runs/` altındadır ve depoya girmez.
+
+> **§3'ün optik satırları ve §5'in ilk iki maddesi eski kod içindir.**
+> Objenin neden kaçtığı bulundu ve düzeltildi: §7.
 
 ---
 
@@ -136,3 +139,42 @@ durağı yok (karar 417), ama bu kaçırmalar ayrıca izlenmedi.
   açı hatası, objenin boyu ve kontrastı yer tutucudur.
 - RTK hiç yanlış sabitlenmiyor (karar 423).
 - Saha yerleşimi (kare konumları) tahmindir; şartname duyurmadı.
+
+---
+
+## 7. Obje neden kaçıyordu (2026-12-26, kararlar 424-426)
+
+Arama zaten bir desendi (biçme), ama araç onu uçamıyordu. Dört neden
+bulundu ve düzeltildi:
+
+1. **Hız kamerası arama boyunca kördü.** 0,4 m irtifada kamera dipten
+   0,25 m'de, odak sınırı 0,3 m. Konum ~1 m kayıyordu. Arama 0,5 m'ye alındı.
+2. **Aşağı bakan kamera modeli yanındaki objeyi görmüyordu** (pruva
+   kerterizi kapısı; model hatası).
+3. **Araç şeritlere oturmuyordu** (3 m'lik şeritte 6 m bakış mesafesi).
+4. **Desen kenardan başlıyordu.** Artık merkezden dışa sarmal; bir an
+   görülen objeye dönülüyor.
+
+Ayrıca tespit işareti en yakın karenin içine çekiliyor.
+
+Aynı tohumlarda tam görev, eski kod (`081afe8`) → yeni kod:
+
+| Kip | Koşu | Tespit | GP | SP | Tam puan |
+|---|---|---|---|---|---|
+| Şamandıra, optik 6 NTU (0,4 → 0,5 m) | 16 | 8 → 11 | 79,4 → 84,4 | 12,1 → 13,7 | 6 → 8 |
+| Şamandıra, optik 1 NTU (0,4 → 0,8 m) | 8 | 4 → 7 | 76,2 → 92,5 | 12,2 → 25,5 | 3 → 6 |
+| Şamandıra, basit tespit modeli | 8 | 8 → 8 | 96,2 → 93,8 | 28,4 → 28,0 | 6 → 6 |
+| Araca takılı GPS, basit tespit modeli | 8 | 8 → 8 | 84,4 → 85,0 | 14,1 → 11,1 | 4 → 3 |
+
+GP+SP farkı 1 NTU'da +30 ± 14, ötekilerde gürültünün içinde (6 NTU: +7 ± 9).
+Örnek küçük; 6 NTU'daki iyileşmenin asıl kanıtı kayıtlı izlerdir (karar
+424: Kare 1'de %34 → %78). Basit tespit modeli irtifayı bilmediği için o
+satırlarda değişim beklenmiyordu.
+
+**Kalan sınır konum hatasıdır.** Desenin hızını ve genişliğini değiştirmek
+6 NTU'da tespiti %68-71'in üstüne çıkarmıyor. Şamandıra kablo açısı,
+itki ölçümü ve daha yakına netleyen ya da gövdeye gömülü kamera çıkarır.
+
+Yeniden üretme::
+
+    python -m tools.kampanya --cases optik_6ntu --seeds 16 --out runs/kampanya/arama.jsonl

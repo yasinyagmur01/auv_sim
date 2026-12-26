@@ -268,8 +268,8 @@ def score_run(result, guidance, *, duration: float = MISSION_SECONDS) -> ScoreCa
       **gerçek** duruşundan görür (`ObjectCamera`), yani kestirimi
       sapmış bir araç göremediği objeden puan alamaz.
     * `tespit_dogru_kare`: o anda haritaya işaretlenen koordinat, yani
-      objenin gerçek konumu + filtrenin konum hatası, **gerçek** karenin
-      içine düşüyor mu.
+      objenin gerçek konumu + filtrenin konum hatası, en yakın karenin
+      içine çekildikten sonra **gerçek** karede mi.
     * `varis`: varış yarıçapı içinde, su altından yüzeye çıkıldı mı.
 
     Ayrıca Madde 7.3.1'in yüzeye çıkış bütçesi **ölçülür**
@@ -326,9 +326,15 @@ def score_run(result, guidance, *, duration: float = MISSION_SECONDS) -> ScoreCa
         # karenin içinde kalması gerekir. Şartname sınırı da kabul
         # ediyor ("karenin sınır çizgisi üzerindeki işaretler de kabul
         # edilir", Madde 7.3.1), o yüzden eşitlik dahil.
-        card.earned["tespit_dogru_kare"] = bool(
-            square.signed_distance(guidance.object_position[:2] + offset) <= 0.0
+        seen = guidance.object_position[:2] + offset
+        # Obje karelerden birinin içindedir (Madde 7.2.1): dışarı düşen işaret
+        # en yakın karenin sınırına çekilir (karar 426).
+        mark = min(
+            (sq.clamp(seen) for sq in field_geometry.squares),
+            key=lambda p: float(np.linalg.norm(p - seen)),
         )
+        # 1e-9: sınıra çekilen işaret yuvarlamayla dışarı düşmesin.
+        card.earned["tespit_dogru_kare"] = bool(square.signed_distance(mark) <= 1e-9)
 
     # Varış puanı **dönüşe** verilir, başlangıçta bulunmaya değil.
     # Sahanın varış noktası ile kalkış noktası aynı (0, 0) olduğu için

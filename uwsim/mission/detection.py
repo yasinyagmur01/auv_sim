@@ -245,7 +245,8 @@ class ObjectCamera:
     bitiriyordu (karar 414). Artık öteki sensörler gibi gerçeği burası
     görür, güdüm yalnız veri yolundaki sonucu okur (T16).
 
-    Yayınlanan ölçüm: `<ad>.object` (0/1, onaylandıktan sonra 1 kalır).
+    Yayınlanan ölçümler: `<ad>.object` (0/1, onaylandıktan sonra 1 kalır) ve
+    onaydan önce obje görüldükçe `<ad>.glimpse` (gövdeye göre ileri, sağ; m).
 
     Args:
         model: `DetectionModel` ya da `OpticalDetectionModel`.
@@ -272,4 +273,8 @@ class ObjectCamera:
         distance, bearing = relative_geometry(truth.p_n, float(truth.euler[2]), self.target)
         altitude = float(self.target[2] - truth.p_n[2])
         found = self.tracker.step(t, 1.0 / self.rate_hz, distance, bearing, rng, altitude)
-        return [Measurement(f"{self.name}.object", t, [float(found)], sigma=[0.0])]
+        out = [Measurement(f"{self.name}.object", t, [float(found)], sigma=[0.0])]
+        if self.tracker.detected and not found and self.tracker.last_rate > 0.0:
+            place = [distance * math.cos(bearing), distance * math.sin(bearing)]
+            out.append(Measurement(f"{self.name}.glimpse", t, place, sigma=[0.0, 0.0]))
+        return out
